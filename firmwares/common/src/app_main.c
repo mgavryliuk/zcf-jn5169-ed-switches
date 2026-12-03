@@ -19,6 +19,13 @@ PRIVATE uint32 logSleepAttempt = 0;
 PRIVATE pwrm_tsWakeTimerEvent wakeStruct;
 PRIVATE bool_t bActivityScheduled = FALSE;
 
+// Set by vWakeCallBack(), which the power manager calls ONLY from
+// PWRM_vWakeInterruptCallback(), and that function is reached only when the
+// hardware wake-up timer has fired. A button (DIO) wake-up does not go
+// through it, so this flag discriminates a periodic timer wake-up from a
+// button press.
+PRIVATE volatile bool_t bTimerWakeUp = FALSE;
+
 PRIVATE void vWaitForXTAL(void);
 PRIVATE void vInitDebugUART(void);
 PRIVATE void vSetUpHardware(void);
@@ -151,6 +158,17 @@ PRIVATE void vWakeCallBack(void)
 {
     DBG_vPrintf(TRACE_MAIN, "APP MAIN: wake callback triggered\n");
     bActivityScheduled = FALSE;
+    bTimerWakeUp = TRUE;
+}
+
+// Returns TRUE once if the last wake-up came from the hardware wake-up timer,
+// and clears the flag. A button press wakes the device up as well, but it
+// must not be counted as a periodic cycle.
+PUBLIC bool_t APP_bConsumeTimerWakeUp(void)
+{
+    bool_t bResult = bTimerWakeUp;
+    bTimerWakeUp = FALSE;
+    return bResult;
 }
 
 PRIVATE uint8 u8NumberOfTimersTaskTimers(void)

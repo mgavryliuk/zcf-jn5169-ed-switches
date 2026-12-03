@@ -19,4 +19,10 @@ typedef struct
 
 PUBLIC void vMakeSupportedAttributesReportable(void);
 
+// Puts the battery attributes back to "reporting off" in the ZCL report
+// table. Called when the coordinator sends a Configure Reporting command for
+// the PowerConfiguration cluster: the SDK stores the incoming configuration
+// before it calls the user callback, so this is what undoes it.
+PUBLIC void vRestoreBatteryReportingDisabled(void);
+
 #endif /* APP_REPORTING_H */
