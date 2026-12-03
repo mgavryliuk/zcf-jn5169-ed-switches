@@ -14,6 +14,7 @@
 #include "device_config.h"
 #include "ConfigurationCluster.h"
 #include "app_basic_endpoint.h"
+#include "app_battery.h"
 #include "app_node.h"
 #include "app_on_off_endpoint.h"
 #include "app_polling.h"
@@ -170,6 +171,12 @@ PRIVATE void vHandleNetworkJoinAndRejoin(void)
     eNodeState = E_JOINED;
     PDM_eSaveRecordData(PDM_ID_APP_END_DEVICE, &eNodeState, sizeof(teNodeState));
     ZPS_vSaveAllZpsRecords();
+
+    // The device is on the network now, so the coordinator can be reached.
+    // This is the startup report: the battery is measured and published
+    // right after the join/rejoin. If the frame does not make it out, the
+    // report stays owed and is retried on the next wake-up.
+    APP_vOnNetworkUp();
 }
 
 PRIVATE void vHandleNeworkJoinFailed(void)

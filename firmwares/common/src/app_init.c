@@ -48,9 +48,6 @@ PUBLIC void APP_vInitialise(tpfExtendedStatusCallBack pfExtendedStatusCallBack)
     DBG_vPrintf(TRACE_INIT, "APP INIT: Calling APP_vInitialiseNode\n");
     APP_vInitialiseNode();
 
-    DBG_vPrintf(TRACE_INIT, "APP INIT: Calling APP_vMeasureRemainingBattery\n");
-    APP_vMeasureRemainingBattery();
-
     DBG_vPrintf(TRACE_INIT, "APP INIT: Calling APP_vSetupLeds\n");
     APP_vSetupLeds();
     DBG_vPrintf(TRACE_INIT, "APP INIT: Calling APP_vConfigureButtons\n");

@@ -10,6 +10,7 @@
 
 #include "device_config.h"
 #include "app_basic_endpoint.h"
+#include "app_reporting.h"
 #include "ConfigurationCluster.h"
 
 PRIVATE tsZHA_BasicEndpoint sBasicEndpoint;
@@ -101,6 +102,23 @@ PRIVATE void cbBasicEndpointCallback(tsZCL_CallBackEvent *psEvent)
         if (clusterId == GENERAL_CLUSTER_ID_CONFIGURATION)
         {
             vHandleConfigurationClusterAttrsWrite(psEvent, &sBasicEndpoint.sConfigurationCluster);
+        }
+        break;
+
+    case E_ZCL_CBET_REPORT_ATTRIBUTES_CONFIGURE:
+        // The coordinator asked us to report the battery attributes on its
+        // own schedule. The app publishes the battery itself (every 4 hours,
+        // on a button press and after a join), so the ZCL report scheduler
+        // must stay switched off for these attributes - otherwise the
+        // scheduler would send a second, duplicate battery report.
+        //
+        // The SDK stores the incoming configuration in the report table
+        // BEFORE it calls this callback (vZCL_HandleConfigureReportingCommand
+        // calls eZCLAddReport() and only then pCallBackFunctions()), so the
+        // fix is to write our own configuration back over it.
+        if (clusterId == GENERAL_CLUSTER_ID_POWER_CONFIGURATION)
+        {
+            vRestoreBatteryReportingDisabled();
         }
         break;
 

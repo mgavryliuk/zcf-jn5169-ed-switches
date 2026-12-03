@@ -5,6 +5,30 @@
 #include "zcl_options.h"
 #include "app_reporting.h"
 
+// The battery attributes are NOT registered with the ZCL report scheduler.
+//
+// The scheduler would publish them by itself: it wakes on the ZCL tick, sees
+// that the attribute value in the shared cluster structure differs from the
+// value it stored last time, and sends a report to the bound address (the
+// coordinator, via BOUND_REPORT_ADDR_MODE). That is exactly the mechanism
+// that produced the ~50 h gap in Zigbee2MQTT upstream, because the value only
+// changed when the battery measurement ran.
+//
+// The app sends the battery itself (APP_vReportRemainingBattery), so the
+// scheduler is switched off for these two attributes:
+//   u16MinimumReportingInterval = REPORTING_MINIMUM_NOT_SET (0xffff)
+//   u16MaximumReportingInterval = REPORTING_MAXIMUM_TURNED_OFF (0xffff)
+// With the maximum interval set to REPORTING_MAXIMUM_TURNED_OFF both
+// bPeriodicTimerFired() and bReportableDifferenceTimerFired() in
+// zcl_reportScheduler.c return FALSE, so bHasTimerFired() is FALSE and the
+// scheduler never puts a battery frame on the air. Without this the app's
+// report would be duplicated by the scheduler right after it.
+//
+// The coordinator still reads the attributes (a ZCL read is answered from the
+// same shared structure), so the value stays available on demand.
+#define BATTERY_REPORT_MIN_INTERVAL REPORTING_MINIMUM_NOT_SET
+#define BATTERY_REPORT_MAX_INTERVAL REPORTING_MAXIMUM_TURNED_OFF
+
 tsReports asDefaultReports[ZCL_NUMBER_OF_REPORTS] = {
     {
         GENERAL_CLUSTER_ID_POWER_CONFIGURATION,
@@ -13,8 +37,8 @@ tsReports asDefaultReports[ZCL_NUMBER_OF_REPORTS] = {
             0,
             E_ZCL_UINT8,
             E_CLD_PWRCFG_ATTR_ID_BATTERY_VOLTAGE,
-            ZCL_SYSTEM_MIN_REPORT_INTERVAL,
-            ZCL_SYSTEM_MAX_REPORT_INTERVAL,
+            BATTERY_REPORT_MIN_INTERVAL,
+            BATTERY_REPORT_MAX_INTERVAL,
             0,
             {1},
         },
@@ -26,15 +50,21 @@ tsReports asDefaultReports[ZCL_NUMBER_OF_REPORTS] = {
             0,
             E_ZCL_UINT8,
             E_CLD_PWRCFG_ATTR_ID_BATTERY_PERCENTAGE_REMAINING,
-            ZCL_SYSTEM_MIN_REPORT_INTERVAL,
-            ZCL_SYSTEM_MAX_REPORT_INTERVAL,
+            BATTERY_REPORT_MIN_INTERVAL,
+            BATTERY_REPORT_MAX_INTERVAL,
             0,
             {1},
         },
     },
 };
 
-PUBLIC void vMakeSupportedAttributesReportable(void)
+// Writes the report configuration of every battery attribute into the ZCL
+// report table with reporting switched off (see the comment above).
+//
+// eZCL_CreateLocalReport() replaces an existing record for the same
+// attribute, so calling this also undoes a configuration the coordinator
+// pushed into the table - see vRestoreBatteryReportingDisabled().
+PRIVATE void vCreateDisabledBatteryReports(void)
 {
     uint16 u16AttributeEnum;
     uint16 u16ClusterId;
@@ -65,4 +95,33 @@ PUBLIC void vMakeSupportedAttributesReportable(void)
             DBG_vPrintf(TRACE_REPORT, "REPORT: eZCL_CreateLocalReport failed with status %d\n", eStatus);
         }
     }
+}
+
+PUBLIC void vMakeSupportedAttributesReportable(void)
+{
+    vCreateDisabledBatteryReports();
+}
+
+/**
+ * Puts the battery attributes back to "reporting off" in the ZCL report
+ * table.
+ *
+ * This is called from the endpoint callback when the coordinator sends a
+ * Configure Reporting command for the PowerConfiguration cluster. The SDK
+ * stores the incoming configuration in the report table BEFORE it calls the
+ * user callback (vZCL_HandleConfigureReportingCommand() calls eZCLAddReport()
+ * and only then pCallBackFunctions()), so the coordinator's configuration is
+ * already in the table by the time we get here.
+ *
+ * Writing our own configuration back replaces it, which keeps the ZCL report
+ * scheduler switched off for these attributes - the app publishes the battery
+ * itself, and a scheduler report would be a duplicate of that report.
+ *
+ * The Configure Reporting Response is not affected: it is built by the SDK
+ * from the command status, not from the report table.
+ */
+PUBLIC void vRestoreBatteryReportingDisabled(void)
+{
+    DBG_vPrintf(TRACE_REPORT, "REPORT: Coordinator configured reporting, switching the battery attributes back off\n");
+    vCreateDisabledBatteryReports();
 }

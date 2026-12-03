@@ -12,6 +12,7 @@
 #include "app_button_actions.h"
 #include "app_events.h"
 #include "app_led.h"
+#include "app_main.h"
 #include "app_node.h"
 #include "app_polling.h"
 #include "app_resources.h"
@@ -56,6 +57,13 @@ PUBLIC void APP_vProcessEvents(void)
         switch (sAppEvent.eType)
         {
         case APP_WAKE_UP_EVENT:
+        {
+            // The wake-up source is consumed here, unconditionally, and not
+            // only in the "node joined" branch: a flag left over from a wake
+            // that happened while the device was not on the network would
+            // otherwise be taken for the source of the NEXT wake-up.
+            bool_t bTimerWakeUp = APP_bConsumeTimerWakeUp();
+
             if (bNodeJoined())
             {
                 DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Sending ZIGBEE keep alive\n");
@@ -64,14 +72,29 @@ PUBLIC void APP_vProcessEvents(void)
                 ZTIMER_eStart(u8TimerZclTick, ZCL_TICK_TIME_MSEC);
                 DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Starting polling in POLL_REGULAR mode\n");
                 APP_vStartPolling(POLL_REGULAR);
-                DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Calling APP_vMeasureRemainingBattery\n");
-                APP_vMeasureRemainingBattery();
+                if (bTimerWakeUp)
+                {
+                    // Periodic wake-up. The battery is measured and published
+                    // every 4th timer wake-up, i.e. every 4 hours with the 1
+                    // hour wake-up interval. The measurement happens inside
+                    // the reporting call, so the reported value is always the
+                    // fresh one.
+                    APP_vOnTimerWakeUp();
+                }
+                else
+                {
+                    // Button wake-up: the button press itself publishes the
+                    // battery (see the APP_BUTTON_EVENT case below). Nothing
+                    // to do here - the device woke up to handle the button.
+                    DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Button wake-up\n");
+                }
             }
             else
             {
                 DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Node is not joined. Doing nothing\n");
             }
             break;
+        }
 
         case APP_RESET_DEVICE_EVENT:
             if (eGetNodeState() == E_NO_NETWORK)
@@ -108,7 +131,22 @@ PUBLIC void APP_vProcessEvents(void)
 
         case APP_BUTTON_EVENT:
             if (bNodeJoined())
+            {
                 handleButtonEvent(&sAppEvent);
+
+                // A button press measures the battery and publishes it, and
+                // restarts the 4 hour cycle.
+                //
+                // The release actions are skipped, so one press gesture
+                // produces exactly one battery report: a momentary press
+                // (PRESSED + RELEASED) and a long press (LONG_PRESSED +
+                // LONG_RELEASED) each publish once.
+                if ((sAppEvent.uEvent.sButton.eButtonAction != BUTTON_MOMENTARY_RELEASED_ACTION) &&
+                    (sAppEvent.uEvent.sButton.eButtonAction != BUTTON_LONG_RELEASED_ACTION))
+                {
+                    APP_vOnButtonPress();
+                }
+            }
             break;
 
         default:
