@@ -19,23 +19,49 @@
 #include "device_config.h"
 #include "ConfigurationCluster.h"
 
-PRIVATE void sendAppEvent(APP_tsEvent *sEvent);
+PRIVATE bool_t sendAppEvent(APP_tsEvent *sEvent);
 PRIVATE void handleButtonEvent(APP_tsEvent *sAppEvent);
+PRIVATE void handleResetDeviceEvent(void);
 PRIVATE teZCL_Status eSendCommand(uint8 u8Endpoint, teCLD_OnOff_Command eOnOffCommand);
 PRIVATE teZCL_Status eReportAction(uint8 u8Endpoint, teButtonAction eButtonAction);
+
+// Set when a reset event did not fit into the event queue. The queue holds
+// APP_QUEUE_SIZE events; the request of the user must not be lost, so it is
+// kept here and handled in the next round of the event processing.
+PRIVATE volatile bool_t bResetEventPending = FALSE;
 
 PUBLIC void APP_vSendWakeUpEvent(void)
 {
     APP_tsEvent sWakeUpEvent;
     sWakeUpEvent.eType = APP_WAKE_UP_EVENT;
-    sendAppEvent(&sWakeUpEvent);
+    if (sendAppEvent(&sWakeUpEvent) == FALSE)
+    {
+        DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: The event queue is full, the wake up event is lost\n");
+    }
 }
 
 PUBLIC void APP_vSendResetDeviceEvent(void)
 {
     APP_tsEvent sResetDeviceEvent;
     sResetDeviceEvent.eType = APP_RESET_DEVICE_EVENT;
-    sendAppEvent(&sResetDeviceEvent);
+    if (sendAppEvent(&sResetDeviceEvent) == FALSE)
+    {
+        // The queue is full and the event is dropped by the queue. The
+        // request of the user must not be lost: it is kept here and handled
+        // in the next round of the event processing.
+        DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: The event queue is full, the reset is kept pending\n");
+        bResetEventPending = TRUE;
+    }
+}
+
+PUBLIC void APP_vSendJoinEvent(void)
+{
+    APP_tsEvent sJoinEvent;
+    sJoinEvent.eType = APP_JOIN_EVENT;
+    if (sendAppEvent(&sJoinEvent) == FALSE)
+    {
+        DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: The event queue is full, the join event is lost\n");
+    }
 }
 
 PUBLIC void APP_vSendButtonEvent(uint8 u8Endpoint, teButtonAction eButtonAction)
@@ -44,7 +70,10 @@ PUBLIC void APP_vSendButtonEvent(uint8 u8Endpoint, teButtonAction eButtonAction)
     sButtonEvent.eType = APP_BUTTON_EVENT;
     sButtonEvent.uEvent.sButton.u8Endpoint = u8Endpoint;
     sButtonEvent.uEvent.sButton.eButtonAction = eButtonAction;
-    sendAppEvent(&sButtonEvent);
+    if (sendAppEvent(&sButtonEvent) == FALSE)
+    {
+        DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: The event queue is full, the button event is lost\n");
+    }
 }
 
 PUBLIC void APP_vProcessEvents(void)
@@ -63,6 +92,13 @@ PUBLIC void APP_vProcessEvents(void)
             // that happened while the device was not on the network would
             // otherwise be taken for the source of the NEXT wake-up.
             bool_t bTimerWakeUp = APP_bConsumeTimerWakeUp();
+
+            // The device woke up. A leave that was requested before this
+            // wake-up was never confirmed - the confirmation arrives within
+            // the wake-up cycle, while the radio is on. The leave is given
+            // up then, so that a lost leave does not keep the side button
+            // dead until the next power cycle.
+            APP_vNotifyWakeUp();
 
             if (bNodeJoined())
             {
@@ -97,37 +133,21 @@ PUBLIC void APP_vProcessEvents(void)
         }
 
         case APP_RESET_DEVICE_EVENT:
-            if (eGetNodeState() == E_NO_NETWORK)
-            {
-                DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Device is not in network. Resetting network records before NWK Steering...\n");
-                APP_vResetNetworkRecords();
-                if (sDeviceConfig.sResetButtonConfig.bHasLed) {
-                    APP_vBlinkLed(sDeviceConfig.sResetButtonConfig.u32LedMask, 5);
-                }
-                BDB_eNsStartNwkSteering();
-                break;
-            }
-            else
-            {
-                tsZCL_ClusterInstance *psZCL_ClusterInstance;
-                teZCL_Status eStatus = eZCL_SearchForClusterEntry(sDeviceConfig.u8BasicEndpoint, GENERAL_CLUSTER_ID_CONFIGURATION, TRUE, &psZCL_ClusterInstance);
-                DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Search for cluster entry %d in endpoint %d status: %d\n", GENERAL_CLUSTER_ID_CONFIGURATION, sDeviceConfig.u8BasicEndpoint, eStatus);
-
-                bool_t bPreventReset = ((tsCLD_Configuration *)psZCL_ClusterInstance->pvEndPointSharedStructPtr)->bPreventReset;
-                if (bNodeJoined() && bPreventReset)
-                {
-                    DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Reset prevention enabled. Doing nothing...\n");
-                    return;
-                }
-
-                if (ZPS_eAplZdoLeaveNetwork(0UL, FALSE, FALSE) != ZPS_E_SUCCESS)
-                {
-                    DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Leave network msg failed. Force resetting device...\n");
-                    APP_vFactoryResetRecords();
-                    vAHI_SwReset();
-                }
-            }
+            handleResetDeviceEvent();
             break;
+
+        case APP_JOIN_EVENT:
+        {
+            // The search for a new network is started here, from the event
+            // queue, and not from the BDB callback that requested it.
+            DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Join requested. Resetting network records before NWK Steering...\n");
+            APP_vResetNetworkRecordsAndRequestJoin();
+            if (sDeviceConfig.sResetButtonConfig.bHasLed) {
+                APP_vBlinkLed(sDeviceConfig.sResetButtonConfig.u32LedMask, 5);
+            }
+            BDB_eNsStartNwkSteering();
+            break;
+        }
 
         case APP_BUTTON_EVENT:
             if (bNodeJoined())
@@ -154,12 +174,102 @@ PUBLIC void APP_vProcessEvents(void)
             break;
         }
     }
+
+    // A reset event that did not fit into the queue is handled here, after
+    // the queue has been emptied. The request of the user must not be lost:
+    // the queue holds APP_QUEUE_SIZE events and a burst of wake up events can
+    // fill it up.
+    if (bResetEventPending)
+    {
+        bResetEventPending = FALSE;
+        DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Handling the pending reset event\n");
+        handleResetDeviceEvent();
+    }
 }
 
-PRIVATE void sendAppEvent(APP_tsEvent *sEvent)
+// The reset of the network on the user's request. The device leaves the
+// network and joins a new one after the reboot.
+PRIVATE void handleResetDeviceEvent(void)
+{
+    if ((eGetNodeState() == E_NO_NETWORK) || (eGetNodeState() == E_JOIN_REQUESTED))
+    {
+        // The device is not on a network: (re)start the search for one.
+        // The request is kept in the node state, so that the search is
+        // repeated after the next power cycle if it does not succeed.
+        DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Device is not in network. Resetting network records before NWK Steering...\n");
+        APP_vResetNetworkRecordsAndRequestJoin();
+        if (sDeviceConfig.sResetButtonConfig.bHasLed) {
+            APP_vBlinkLed(sDeviceConfig.sResetButtonConfig.u32LedMask, 5);
+        }
+        BDB_eNsStartNwkSteering();
+        return;
+    }
+
+    // The device is on a network or on its way back to it.
+    {
+        tsZCL_ClusterInstance *psZCL_ClusterInstance;
+        teZCL_Status eStatus = eZCL_SearchForClusterEntry(sDeviceConfig.u8BasicEndpoint, GENERAL_CLUSTER_ID_CONFIGURATION, TRUE, &psZCL_ClusterInstance);
+        DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Search for cluster entry %d in endpoint %d status: %d\n", GENERAL_CLUSTER_ID_CONFIGURATION, sDeviceConfig.u8BasicEndpoint, eStatus);
+
+        bool_t bPreventReset = ((tsCLD_Configuration *)psZCL_ClusterInstance->pvEndPointSharedStructPtr)->bPreventReset;
+        // The protection covers the device on the network and the device that
+        // is joining it again: bNodeJoined() is only true in E_JOINED, so
+        // checking it alone would let the leave out while the device is
+        // joining the network it is already on.
+        if (((eGetNodeState() == E_JOINED) || (eGetNodeState() == E_JOINING)) && bPreventReset)
+        {
+            DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Reset prevention enabled. Doing nothing...\n");
+            return;
+        }
+
+        // The stack takes one leave at a time. A second request would be
+        // refused, and the refusal would be read as a failed leave: the
+        // device would reset its network records and reboot right away,
+        // before the confirmation of the first leave arrives.
+        if (APP_bLeaveRequestAllowed() == FALSE)
+        {
+            DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: A leave is already on its way to the coordinator. Doing nothing...\n");
+            return;
+        }
+
+        // The leave is confirmed asynchronously: the confirmation
+        // handler resets the network records and asks for a new join.
+        if (ZPS_eAplZdoLeaveNetwork(0UL, FALSE, FALSE) != ZPS_E_SUCCESS)
+        {
+            // The stack refused the request. Two cases:
+            // - a leave of the application is still on its way, so the
+            //   stack is busy leaving: the refusal says nothing about the
+            //   fate of that leave, and its confirmation still comes. The
+            //   network records must not be wiped now.
+            // - no leave is on its way: the request itself failed, so the
+            //   device has to reset the network records itself.
+            if (APP_bLeaveOutstanding())
+            {
+                DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: The stack is busy leaving. Waiting for the confirmation...\n");
+                // The request never went out, so no new leave is on its
+                // way - but the previous one still is.
+                APP_vNotifyLeaveRequestRefused();
+                return;
+            }
+            DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Leave network msg failed. Force resetting device...\n");
+            // The request never went out, so no leave is on its way.
+            APP_vNotifyLeaveCompleted();
+            APP_vResetNetworkRecordsAndRequestJoin();
+            vAHI_SwReset();
+            return;
+        }
+
+        // The request went out. From now on a leave of the application is
+        // on its way: it is not confirmed yet, and a second request would
+        // be refused by the stack.
+        APP_vNotifyLeaveRequested();
+    }
+}
+
+PRIVATE bool_t sendAppEvent(APP_tsEvent *sEvent)
 {
     DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Sending event with type %d to AppEvents queue\n", sEvent->eType);
-    ZQ_bQueueSend(&APP_msgAppEvents, sEvent);
+    return ZQ_bQueueSend(&APP_msgAppEvents, sEvent);
 }
 
 PRIVATE void handleButtonEvent(APP_tsEvent *sAppEvent)

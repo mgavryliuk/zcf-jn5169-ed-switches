@@ -109,9 +109,17 @@ PRIVATE void vLoadConfigurationCluster(tsCLD_Configuration *sConfigCluster)
     {
         sConfigCluster->eButtonMode = E_CLD_BUTTON_MODE_TOGGLE;
         sConfigCluster->bPreventReset = FALSE;
-        uint16 u16ByteRead;
+        uint16 u16ByteRead = 0;
         DBG_vPrintf(TRACE_CONFIGURATION_CLUSTER, "CONFIG CLUSTER: Loading ConfigurationCluster attributes from PDM\n");
         PDM_eReadDataFromRecord(PDM_ID_CONFIGURATION_CLUSTER, sConfigCluster, sizeof(tsCLD_Configuration), &u16ByteRead);
+        if ((sConfigCluster->eButtonMode < E_CLD_BUTTON_MODE_TOGGLE) || (sConfigCluster->eButtonMode > E_CLD_BUTTON_MODE_MULTISTATE_INPUT))
+        {
+            // The record does not hold a usable mode (e.g. it was written by
+            // another firmware): fall back to the default instead of running
+            // with a mode that no button action is registered for.
+            DBG_vPrintf(TRACE_CONFIGURATION_CLUSTER, "CONFIG CLUSTER: Invalid mode %d in PDM. Using the default\n", sConfigCluster->eButtonMode);
+            sConfigCluster->eButtonMode = E_CLD_BUTTON_MODE_TOGGLE;
+        }
         DBG_vPrintf(TRACE_CONFIGURATION_CLUSTER,
                     "CONFIG CLUSTER: Button Mode: %d. Prevent Reset: %d\n",
                     sConfigCluster->eButtonMode, sConfigCluster->bPreventReset);
