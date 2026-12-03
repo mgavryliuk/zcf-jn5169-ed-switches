@@ -2,7 +2,6 @@
 #define APP_ON_OFF_EP_H
 
 #include "zcl.h"
-#include "Groups.h"
 #include "OnOff.h"
 #include "MultistateInputBasic.h"
 
@@ -15,7 +14,6 @@
 typedef struct
 {
     tsZCL_ClusterInstance sOnOffClient;
-    tsZCL_ClusterInstance sGroupsClient;
     tsZCL_ClusterInstance sMultistateInputServer;
 } tsZHA_OnOffEndpointClusterInstances __attribute__((aligned(4)));
 
@@ -26,9 +24,6 @@ typedef struct
 
     tsCLD_OnOffClient sOnOffClientCluster;
     tsCLD_MultistateInputBasic sMultistateInputServerCluster;
-
-    tsCLD_Groups sGroupsClientCluster;
-    tsCLD_GroupsCustomDataStructure sGroupsClientCustomDataStructure;
 } tsZHA_OnOffEndpoint;
 
 PUBLIC void APP_vRegisterOnOffEndPoints(void);

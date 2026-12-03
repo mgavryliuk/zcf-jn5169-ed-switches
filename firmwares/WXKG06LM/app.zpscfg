@@ -95,7 +95,6 @@
     <Clusters Name="Basic" Id="0x0000"/>
     <Clusters Name="PowerConfiguration" Id="0x0001"/>
     <Clusters Name="Identify" Id="0x0003"/>
-    <Clusters Name="Groups" Id="0x0004"/>
     <Clusters Name="Scenes" Id="0x0005"/>
     <Clusters Name="OnOff" Id="0x0006"/>
     <Clusters Name="MultiStateInput" Id="0x0012"/>
@@ -483,7 +482,6 @@
     <Endpoints Id="2" Enabled="true" ApplicationDeviceId="0" ApplicationDeviceVersion="0" Profile="HomeAutomation" Name="Button">
       <InputClusters Cluster="MultiStateInput" RxAPDU="WXKG06LM->apduZCL" Discoverable="true"/>
       <OutputClusters Cluster="OnOff" TxAPDUs="WXKG06LM->apduZCL" Discoverable="true"/>
-      <OutputClusters Cluster="Groups" TxAPDUs="WXKG06LM->apduZCL" Discoverable="true"/>
     </Endpoints>
     <PDUConfiguration NumNPDUs="25" PDUMMutexName="mutexPDUM">
       <APDUs Id="WXKG06LM->apduZDP" Name="apduZDP" Size="100" Instances="16"/>
@@ -493,7 +491,6 @@
     <NodeDescriptor ManufacturerCode="4151" LogicalType="ZED" ComplexDescriptorAvailable="false" UserDescriptorAvailable="false" APSFlags="0" FrequencyBand="2.4GHz" AlternatePANCoordinator="false" DeviceType="false" PowerSource="false" RxOnWhenIdle="false" Security="false" AllocateAddress="true" MaximumBufferSize="127" MaximumIncomingTransferSize="1" MaximumOutgoingTransferSize="1" ExtendedActiveEndpointListAvailable="false" ExtendedSimpleDescriptorListAvailable="false" PrimaryTrustCenter="false" BackupTrustCenter="false" PrimaryBindingTableCache="false" BackupBindingTableCache="false" PrimaryDiscoveryCache="false" BackupDiscoveryCache="false" NetworkManager="false"/>
     <NodePowerDescriptor ConstantPower="false" RechargeableBattery="false" DisposableBattery="true" DefaultPowerSource="Disposable Battery" DefaultPowerMode="Synchronised with RxOnWhenIdle"/>
     <BindingTable Size="16"/>
-    <GroupTable Size="16"/>
     <KeyDescriptorTable Size="8"/>
     <MacInterfaceList>
       <MacInterface ChannelListSize="1" index="0" RadioType="RT2400MHz" Enabled="true"/>

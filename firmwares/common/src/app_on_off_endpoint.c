@@ -2,7 +2,6 @@
 
 #include "dbg.h"
 #include "zps_gen.h"
-#include "Groups.h"
 #include "OnOff.h"
 #include "MultistateInputBasic.h"
 
@@ -58,18 +57,6 @@ PRIVATE void APP_vRegisterOnOffEndPoint(uint8 u8Endpoint, tsZHA_OnOffEndpoint *t
         DBG_vPrintf(TRACE_ON_OFF_EP, "ON_OFF EP: eCLD_MultistateInputBasicCreateMultistateInputBasic failed with status: %d\n", eZCL_Status);
     }
 
-    eZCL_Status = eCLD_GroupsCreateGroups(
-        &tsEndpoint->sClusterInstance.sGroupsClient,
-        FALSE,
-        &sCLD_Groups,
-        &tsEndpoint->sGroupsClientCluster,
-        &au8GroupsAttributeControlBits[0],
-        &tsEndpoint->sGroupsClientCustomDataStructure,
-        &tsEndpoint->sEndPoint);
-    if (eZCL_Status != E_ZCL_SUCCESS)
-    {
-        DBG_vPrintf(TRACE_ON_OFF_EP, "ON_OFF EP: eCLD_GroupsCreateGroups failed with status: %d\n", eZCL_Status);
-    }
 
     eZCL_Status = eZCL_Register(&tsEndpoint->sEndPoint);
     if (eZCL_Status != E_ZCL_SUCCESS)
