@@ -92,6 +92,9 @@ add_custom_command(
     OUTPUT
         zps_gen.c
         zps_gen.h
+    # The generated files depend on the configuration file: without this the
+    # build would keep a stale zps_gen.c after the configuration was changed.
+    DEPENDS ${ZPSCFG_FILE}
     COMMAND uv run --directory ${VENV_DIR}
              ${ZPS_CONFIG}
             -n ${APP_TARGET}
@@ -107,6 +110,7 @@ add_custom_command(
         pdum_gen.c
         pdum_gen.h
         pdum_apdu.S
+    DEPENDS ${ZPSCFG_FILE}
     COMMAND uv run --directory ${VENV_DIR}
             ${PDUM_CONFIG}
             -z ${APP_TARGET}
@@ -156,8 +160,6 @@ set(SDK_SRC
 
     ${SDK_COMPONENTS_BASE_DIR}/ZCL/Clusters/General/Source/Basic.c
     ${SDK_COMPONENTS_BASE_DIR}/ZCL/Clusters/General/Source/BasicCommandHandler.c
-    ${SDK_COMPONENTS_BASE_DIR}/ZCL/Clusters/General/Source/Groups.c
-    ${SDK_COMPONENTS_BASE_DIR}/ZCL/Clusters/General/Source/GroupsCommandHandler.c
     ${SDK_COMPONENTS_BASE_DIR}/ZCL/Clusters/General/Source/Identify.c
     ${SDK_COMPONENTS_BASE_DIR}/ZCL/Clusters/General/Source/IdentifyCommandHandler.c
     ${SDK_COMPONENTS_BASE_DIR}/ZCL/Clusters/General/Source/IdentifyServerCommands.c

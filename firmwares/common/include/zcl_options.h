@@ -47,8 +47,11 @@
 #define CLD_IDENTIFY
 #define IDENTIFY_SERVER
 
-#define CLD_GROUPS
-#define GROUPS_CLIENT
+// The Groups cluster is not used: the button controls groups through the
+// binding table (the coordinator binds the button to a group address), not
+// through the Groups cluster. The cluster is a leftover of the NXP reference
+// design for a remote switch and it was never functional here: there is no
+// GROUPS_SERVER, so the device cannot join a group as a member.
 
 #define CLD_ONOFF
 #define ONOFF_CLIENT
