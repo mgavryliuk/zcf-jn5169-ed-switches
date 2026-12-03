@@ -16,22 +16,41 @@
 #include "app_battery.h"
 #include "app_buttons.h"
 
+// TRUE when the records in the EEPROM were not written by this firmware.
+PRIVATE bool_t bPdmFormatMismatch = FALSE;
+
+PUBLIC bool_t APP_bPdmFormatMismatch(void)
+{
+    return bPdmFormatMismatch;
+}
+
 PRIVATE void vCheckPdmFormat(void)
 {
-    // Records left in EEPROM by another firmware (e.g. stock Xiaomi) survive flashing
-    // and break network steering, so wipe them unless they were written by this firmware
+    // Records left in EEPROM by another firmware (e.g. stock Xiaomi) survive
+    // flashing and break the network steering, so they have to be dropped.
+    //
+    // The records are NOT wiped here: the wipe would also destroy the
+    // settings of this device (the button mode and the reset protection),
+    // and it would happen on every power cycle for as long as the marker
+    // cannot be written back. Instead the marker is written and the NETWORK
+    // records are reset after the stack is up - see APP_vInitialise().
     uint32 u32Format = 0;
     uint16 u16BytesRead = 0;
     PDM_teStatus eStatus = PDM_eReadDataFromRecord(PDM_ID_APP_FORMAT, &u32Format, sizeof(u32Format), &u16BytesRead);
-    if (eStatus == PDM_E_STATUS_OK && u16BytesRead == sizeof(u32Format) && u32Format == PDM_APP_FORMAT_VERSION)
+    if ((eStatus == PDM_E_STATUS_OK) && (u16BytesRead == sizeof(u32Format)) && (u32Format == PDM_APP_FORMAT_VERSION))
     {
         return;
     }
 
-    DBG_vPrintf(TRACE_INIT, "APP INIT: PDM format mismatch (status %d, value %08x). Wiping PDM records\n", eStatus, u32Format);
-    PDM_vDeleteAllDataRecords();
+    DBG_vPrintf(TRACE_INIT, "APP INIT: PDM format mismatch (status %d, value %08x). The network records will be reset, the settings are kept\n", eStatus, u32Format);
+    bPdmFormatMismatch = TRUE;
+
     u32Format = PDM_APP_FORMAT_VERSION;
-    PDM_eSaveRecordData(PDM_ID_APP_FORMAT, &u32Format, sizeof(u32Format));
+    eStatus = PDM_eSaveRecordData(PDM_ID_APP_FORMAT, &u32Format, sizeof(u32Format));
+    if (eStatus != PDM_E_STATUS_OK)
+    {
+        DBG_vPrintf(TRACE_INIT, "APP INIT: PDM format marker not saved (status %d)\n", eStatus);
+    }
 }
 
 PUBLIC void APP_vInitialise(tpfExtendedStatusCallBack pfExtendedStatusCallBack)

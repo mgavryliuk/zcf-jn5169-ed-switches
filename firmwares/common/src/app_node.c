@@ -15,6 +15,8 @@
 #include "ConfigurationCluster.h"
 #include "app_basic_endpoint.h"
 #include "app_battery.h"
+#include "app_events.h"
+#include "app_init.h"
 #include "app_node.h"
 #include "app_on_off_endpoint.h"
 #include "app_polling.h"
@@ -22,6 +24,20 @@
 #include "app_resources.h"
 
 PRIVATE teNodeState eNodeState;
+
+// Set when the application asked the stack to leave the network. The leave
+// confirmation arrives asynchronously, so this flag tells the leave handler
+// that the leave was the user's wish and not a removal by the coordinator.
+PRIVATE bool_t bLeaveRequestedByUser = FALSE;
+
+// Set while a leave request is on its way to the coordinator and no
+// confirmation has arrived yet.
+PRIVATE bool_t bLeaveOutstanding = FALSE;
+
+// Set while no new leave request may be sent, because one is already on its
+// way. The stack takes one leave at a time: a second request would be
+// refused, and the application would read that refusal as a failed leave.
+PRIVATE bool_t bLeaveRequestBlocked = FALSE;
 
 PRIVATE void vInitialiseZCL(void);
 PRIVATE void cbGeneralZCLCallback(tsZCL_CallBackEvent *psEvent);
@@ -31,17 +47,46 @@ PRIVATE void vHandleNetworkJoinAndRejoin(void);
 PRIVATE void vHandleNeworkJoinFailed(void);
 PRIVATE void vHandleAFEvent(BDB_tsZpsAfEvent *psZpsAfEvent);
 PRIVATE void vHandleZDOEvents(BDB_tsZpsAfEvent *psZpsAfEvent);
+PRIVATE void vHandleTrustCentreStatus(BDB_tsZpsAfEvent *psZpsAfEvent);
+PRIVATE void vResetNetworkRecords(teNodeState eState);
 
 PUBLIC void APP_vInitialiseNode(void)
 {
-    uint16 u16ByteRead;
+    uint16 u16ByteRead = 0;
+    PDM_teStatus eStatus;
     eNodeState = E_NO_NETWORK;
-    PDM_eReadDataFromRecord(PDM_ID_APP_END_DEVICE, &eNodeState, sizeof(teNodeState), &u16ByteRead);
+    if (APP_bPdmFormatMismatch())
+    {
+        // The records were not written by this firmware: their content is not
+        // trusted, so the device is treated as not being on a network.
+        DBG_vPrintf(TRACE_NODE, "NODE: The PDM was not written by this firmware, the state is not trusted\n");
+    }
+    else
+    {
+        eStatus = PDM_eReadDataFromRecord(PDM_ID_APP_END_DEVICE, &eNodeState, sizeof(teNodeState), &u16ByteRead);
+        if ((eStatus != PDM_E_STATUS_OK) || (u16ByteRead != sizeof(teNodeState)) || (eNodeState > E_JOIN_REQUESTED))
+        {
+            // No usable record in PDM: the device is not on a network.
+            eNodeState = E_NO_NETWORK;
+        }
+    }
     DBG_vPrintf(TRACE_NODE, "NODE: Status - %d\n", eNodeState);
     vInitialiseZCL();
     vMakeSupportedAttributesReportable();
     ZPS_eAplAfInit();
     ZPS_bAplAfSetEndDeviceTimeout(ZED_TIMEOUT_8192_MIN);
+
+    if (APP_bPdmFormatMismatch())
+    {
+        // The records were not written by this firmware: the network records
+        // (the old network, the old keys and the old address) are reset, the
+        // settings of the device are kept. This has to happen before the BDB
+        // is initialised, so that the BDB does not see a node that is
+        // "on a network".
+        DBG_vPrintf(TRACE_NODE, "NODE: Resetting the network records of a foreign PDM\n");
+        APP_vResetNetworkRecords();
+    }
+
     vInitialiseBDB();
 }
 
@@ -68,10 +113,26 @@ PUBLIC void APP_vBdbCallback(BDB_tsBdbEvent *psBdbEvent)
 
     case BDB_EVENT_INIT_SUCCESS:
         DBG_vPrintf(TRACE_NODE, "BDB CALLBACK: BDB_EVENT_INIT_SUCCESS\n");
+        if (eGetNodeState() == E_JOIN_REQUESTED)
+        {
+            // The user asked for a network reset before the reboot: BDB is
+            // initialised now, so the search for a new network can start.
+            // The request is handled from the event queue, i.e. outside the
+            // BDB callback.
+            APP_vSendJoinEvent();
+        }
         break;
 
     case BDB_EVENT_REJOIN_FAILURE:
         DBG_vPrintf(TRACE_NODE, "BDB CALLBACK: BDB_EVENT_REJOIN_FAILURE\n");
+        vHandleNeworkJoinFailed();
+        break;
+
+    case BDB_EVENT_NWK_JOIN_FAILURE:
+        DBG_vPrintf(TRACE_NODE, "BDB CALLBACK: BDB_EVENT_NWK_JOIN_FAILURE\n");
+        // The network was left after a failed join: the search for a new
+        // network is over. The request is dropped, so that the device does
+        // not start the search again on every power cycle.
         vHandleNeworkJoinFailed();
         break;
 
@@ -104,12 +165,80 @@ PUBLIC void APP_vBdbCallback(BDB_tsBdbEvent *psBdbEvent)
 
 PUBLIC void APP_vResetNetworkRecords(void)
 {
+    vResetNetworkRecords(E_NO_NETWORK);
+}
+
+PUBLIC void APP_vResetNetworkRecordsAndRequestJoin(void)
+{
+    vResetNetworkRecords(E_JOIN_REQUESTED);
+}
+
+// Reset the network records and store the state that follows the reset.
+// The button mode and the reset protection live in their own PDM record and
+// are not touched here.
+PRIVATE void vResetNetworkRecords(teNodeState eState)
+{
+    PDM_teStatus eStatus;
     ZPS_eAplAibSetApsUseExtendedPanId(0);
     ZPS_vDefaultStack();
     ZPS_vSetKeys();
-    eNodeState = E_NO_NETWORK;
-    PDM_eSaveRecordData(PDM_ID_APP_END_DEVICE, &eNodeState, sizeof(teNodeState));
+    eNodeState = eState;
+    eStatus = PDM_eSaveRecordData(PDM_ID_APP_END_DEVICE, &eNodeState, sizeof(teNodeState));
+    if (eStatus != PDM_E_STATUS_OK)
+    {
+        DBG_vPrintf(TRACE_NODE, "NODE: Failed to save the node state (status %d)\n", eStatus);
+    }
     ZPS_vSaveAllZpsRecords();
+}
+
+PUBLIC void APP_vNotifyLeaveRequested(void)
+{
+    bLeaveRequestedByUser = TRUE;
+    bLeaveOutstanding = TRUE;
+    bLeaveRequestBlocked = TRUE;
+}
+
+// The leave is over, whatever its result. A new leave request can be sent
+// now.
+PUBLIC void APP_vNotifyLeaveCompleted(void)
+{
+    bLeaveOutstanding = FALSE;
+    bLeaveRequestBlocked = FALSE;
+}
+
+// The stack refused the request, so no leave of this request is on its way.
+// A leave that is still running in the stack is kept: its confirmation will
+// reset the network records, and it must not be wiped before that.
+PUBLIC void APP_vNotifyLeaveRequestRefused(void)
+{
+    bLeaveRequestBlocked = FALSE;
+}
+
+// The device woke up. A leave that was requested before this wake-up was
+// never confirmed: the confirmation of a leave arrives within the wake-up
+// cycle, while the device is awake and the radio is on. The request is
+// given up, so that the side button works again.
+PUBLIC void APP_vNotifyWakeUp(void)
+{
+    if (bLeaveOutstanding)
+    {
+        DBG_vPrintf(TRACE_NODE, "NODE: The leave was not confirmed, a new one may be requested\n");
+        bLeaveRequestBlocked = FALSE;
+    }
+}
+
+// TRUE if a leave request may be sent now.
+PUBLIC bool_t APP_bLeaveRequestAllowed(void)
+{
+    return (bLeaveRequestBlocked == FALSE);
+}
+
+// TRUE while a leave of the application is still on its way and not
+// confirmed. The stack refuses a new leave request while it is leaving, and
+// that refusal must not be read as a failed leave.
+PUBLIC bool_t APP_bLeaveOutstanding(void)
+{
+    return bLeaveOutstanding;
 }
 
 PUBLIC void APP_vFactoryResetRecords(void)
@@ -182,12 +311,67 @@ PRIVATE void vHandleNetworkJoinAndRejoin(void)
 PRIVATE void vHandleNeworkJoinFailed(void)
 {
     DBG_vPrintf(TRACE_NODE, "NODE: Device failed to join the network\n");
+    if (eGetNodeState() == E_JOIN_REQUESTED)
+    {
+        // The search for a network, started on the user's request, has
+        // failed. The request is dropped now, so that the device does not
+        // start the search again on every wake-up or power cycle: the search
+        // switches the radio on for every channel of both channel sets and
+        // would drain the battery. The user starts the search again with
+        // the side button.
+        DBG_vPrintf(TRACE_NODE, "NODE: The join request is cleared, the device stays out of the network\n");
+        eNodeState = E_NO_NETWORK;
+        PDM_teStatus eStatus = PDM_eSaveRecordData(PDM_ID_APP_END_DEVICE, &eNodeState, sizeof(teNodeState));
+        if (eStatus != PDM_E_STATUS_OK)
+        {
+            DBG_vPrintf(TRACE_NODE, "NODE: Failed to save the node state (status %d)\n", eStatus);
+        }
+    }
 }
 
 
+PRIVATE void vHandleTrustCentreStatus(BDB_tsZpsAfEvent *psZpsAfEvent)
+{
+    if (psZpsAfEvent->sStackEvent.uEvent.sApsTcEvent.u8Status == 0x00)
+    {
+        // The trust centre gave the key: the BDB finishes the join and
+        // reports the success. Nothing to do here.
+        return;
+    }
+    if (eGetNodeState() != E_JOIN_REQUESTED)
+    {
+        // The device is not searching for a network: there is no request to
+        // drop.
+        return;
+    }
+    // The trust centre refused the key. The BDB leaves the network now and
+    // waits for the confirmation of the leave - and that confirmation can be
+    // lost, for example when the coordinator disappears at that moment.
+    // The BDB reports the failure only after the confirmation, so the
+    // application cannot wait for it: the search is over now and the request
+    // is dropped here. Otherwise the request would survive in the PDM and
+    // the device would scan all the channels of both channel sets again on
+    // every power cycle.
+    DBG_vPrintf(TRACE_NODE, "NODE: The trust centre refused the key: the search is over\n");
+    vHandleNeworkJoinFailed();
+    // The BDB stays in the commissioning state until the confirmation of the
+    // leave arrives, and it would refuse a new search until then. The status
+    // is cleared here, so that the user can start the search again with the
+    // side button: the state machine starts the new scan by itself.
+    sBDB.sAttrib.ebdbCommissioningStatus = E_BDB_COMMISSIONING_STATUS_TCLK_EX_FAILURE;
+    sBDB.sAttrib.bbdbNodeIsOnANetwork = FALSE;
+}
+
 PRIVATE void vHandleAFEvent(BDB_tsZpsAfEvent *psZpsAfEvent)
 {
-    if (psZpsAfEvent->u8EndPoint == sDeviceConfig.u8BasicEndpoint)
+    if (psZpsAfEvent->sStackEvent.eType == ZPS_EVENT_TC_STATUS)
+    {
+        // The result of the trust centre link key exchange. It is handled
+        // here and not only in the ZDO handler, so that the application
+        // sees it whatever endpoint the stack delivers it on.
+        vHandleTrustCentreStatus(psZpsAfEvent);
+    }
+    else if (psZpsAfEvent->u8EndPoint == sDeviceConfig.u8BasicEndpoint)
     {
         DBG_vPrintf(TRACE_NODE, "AF CALLBACK: Basic endpoint event received\n");
         tsZCL_CallBackEvent sCallBackEvent;
@@ -258,7 +442,23 @@ PRIVATE void vHandleZDOEvents(BDB_tsZpsAfEvent *psZpsAfEvent)
             (psAfEvent->uEvent.sNwkLeaveIndicationEvent.u8Rejoin == 0))
         {
             DBG_vPrintf(TRACE_NODE, "APP-ZDO: LEAVE IND -> For Us No Rejoin\n");
-            APP_vFactoryResetRecords();
+            // The coordinator removed the device: the leave is over and the
+            // network records are reset.
+            APP_vNotifyLeaveCompleted();
+            if (bLeaveRequestedByUser)
+            {
+                // The leave was requested by the user: the device has to
+                // search for a new network after the reboot, as it does
+                // when the confirmation of the leave arrives.
+                DBG_vPrintf(TRACE_NODE, "APP-ZDO: Leave was requested by the user -> Join requested\n");
+                APP_vResetNetworkRecordsAndRequestJoin();
+            }
+            else
+            {
+                // The coordinator removed the device: no automatic search for
+                // a new network.
+                APP_vResetNetworkRecords();
+            }
             vAHI_SwReset();
         }
         break;
@@ -269,8 +469,32 @@ PRIVATE void vHandleZDOEvents(BDB_tsZpsAfEvent *psZpsAfEvent)
                     psAfEvent->uEvent.sNwkLeaveConfirmEvent.u64ExtAddr);
         if (psAfEvent->uEvent.sNwkLeaveConfirmEvent.u64ExtAddr == 0UL)
         {
+            // The leave is over, whatever its result: a new leave request can
+            // be sent now.
+            APP_vNotifyLeaveCompleted();
+            if (psAfEvent->uEvent.sNwkLeaveConfirmEvent.eStatus != 0x00)
+            {
+                // The coordinator refused the leave: the device is still on
+                // the network. The network records must not be reset and the
+                // device must not look for a new network - it would lose the
+                // network it is on. The user starts the reset again with the
+                // side button.
+                DBG_vPrintf(TRACE_NODE, "APP-ZDO: The leave was refused, the device stays on the network\n");
+                break;
+            }
             DBG_vPrintf(TRACE_NODE, "APP-ZDO: Leave -> Reset Data Structures\n");
-            APP_vFactoryResetRecords();
+            if (bLeaveRequestedByUser)
+            {
+                // The leave was requested by the user: reset the network
+                // records and remember that a new network has to be searched
+                // for after the reboot.
+                DBG_vPrintf(TRACE_NODE, "APP-ZDO: Leave was requested by the user -> Join requested\n");
+                APP_vResetNetworkRecordsAndRequestJoin();
+            }
+            else
+            {
+                APP_vResetNetworkRecords();
+            }
             vAHI_SwReset();
         }
         break;

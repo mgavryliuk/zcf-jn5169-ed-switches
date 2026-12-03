@@ -18,4 +18,9 @@
 
 PUBLIC void APP_vInitialise(tpfExtendedStatusCallBack pfExtendedStatusCallBack);
 
+// TRUE when the records in the EEPROM were not written by this firmware.
+// The records are not wiped: the network records are reset instead, the
+// settings of the device are kept.
+PUBLIC bool_t APP_bPdmFormatMismatch(void);
+
 #endif /* APP_INIT_H */
