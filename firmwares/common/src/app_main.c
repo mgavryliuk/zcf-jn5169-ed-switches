@@ -11,6 +11,7 @@
 #include "app_node.h"
 #include "app_polling.h"
 #include "app_resources.h"
+#include "app_battery.h"
 
 #ifdef DBG_ENABLE
 PRIVATE uint32 logSleepAttempt = 0;
@@ -99,6 +100,20 @@ PWRM_CALLBACK(Wakeup)
     DBG_vPrintf(TRUE, "PWRM_CALLBACK: Wakeup callback triggered\n");
     vSetUpHardware();
     vAPConfigure();
+
+    // The quiet window of the wake-up.
+    //
+    // The analogue domain is on now (vAPConfigure() above), so the ADC is
+    // powered, but the radio has not transmitted anything yet in this
+    // wake-up: the first transmission is the keep alive, and that happens
+    // later, when the wake up event is processed.
+    //
+    // The radio draws its current from the same supply that the ADC
+    // measures (VDD1), so a measurement taken while the radio transmits
+    // reads too low. The battery is measured here, and the value is
+    // published later, by APP_vReportRemainingBattery().
+    APP_vCaptureBattery();
+
     vMAC_RestoreSettings();
     ZTIMER_vWake();
     APP_vSendWakeUpEvent();

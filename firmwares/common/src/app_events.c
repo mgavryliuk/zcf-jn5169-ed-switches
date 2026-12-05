@@ -76,6 +76,16 @@ PUBLIC void APP_vSendButtonEvent(uint8 u8Endpoint, teButtonAction eButtonAction)
     }
 }
 
+PUBLIC void APP_vSendManualReportEvent(void)
+{
+    APP_tsEvent sManualReportEvent;
+    sManualReportEvent.eType = APP_MANUAL_REPORT_EVENT;
+    if (sendAppEvent(&sManualReportEvent) == FALSE)
+    {
+        DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: The event queue is full, the manual report event is lost\n");
+    }
+}
+
 PUBLIC void APP_vProcessEvents(void)
 {
     APP_tsEvent sAppEvent;
@@ -111,8 +121,8 @@ PUBLIC void APP_vProcessEvents(void)
                 if (bTimerWakeUp)
                 {
                     // Periodic wake-up. The battery is measured and published
-                    // every 4th timer wake-up, i.e. every 4 hours with the 1
-                    // hour wake-up interval. The measurement happens inside
+                    // on every timer wake-up, i.e. every 4 hours with the
+                    // 4 hour wake-up interval. The measurement happens inside
                     // the reporting call, so the reported value is always the
                     // fresh one.
                     APP_vOnTimerWakeUp();
@@ -152,10 +162,13 @@ PUBLIC void APP_vProcessEvents(void)
         case APP_BUTTON_EVENT:
             if (bNodeJoined())
             {
-                handleButtonEvent(&sAppEvent);
-
-                // A button press measures the battery and publishes it, and
-                // restarts the 4 hour cycle.
+                // The battery goes on the air BEFORE the action frame.
+                //
+                // The value is the one measured in the quiet window of this
+                // wake-up (see APP_vCaptureBattery() in the wake up callback),
+                // so no second ADC run is needed here. Publishing it first
+                // means the coordinator sees the battery update before the
+                // action.
                 //
                 // The release actions are skipped, so one press gesture
                 // produces exactly one battery report: a momentary press
@@ -166,6 +179,23 @@ PUBLIC void APP_vProcessEvents(void)
                 {
                     APP_vOnButtonPress();
                 }
+
+                handleButtonEvent(&sAppEvent);
+            }
+            break;
+
+        case APP_MANUAL_REPORT_EVENT:
+            if (bNodeJoined())
+            {
+                // A short press of the side button: the device publishes its
+                // battery so that it becomes visible again. The network is
+                // not touched - the short press resets nothing.
+                DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Manual report requested\n");
+                APP_vOnManualReport();
+            }
+            else
+            {
+                DBG_vPrintf(TRACE_EVENTS, "APP EVENTS: Node is not joined. Doing nothing\n");
             }
             break;
 

@@ -297,6 +297,17 @@ PRIVATE bool_t bHandleResetButtonPressed(uint32 u32DIOState)
         if (sResetButtonState.bPressed)
         {
             DBG_vPrintf(TRACE_BUTTON, "BUTTON: Reset device combination released\n");
+            // A short press - one that did not reach the reset threshold -
+            // is the manual report: the device publishes its battery so that
+            // it becomes visible again. The network is not touched.
+            //
+            // The press that reached the threshold already asked for the
+            // network reset, so nothing is published in that case.
+            if (sResetButtonState.u16Cycles < APP_RESET_DEVICE_CYCLES)
+            {
+                DBG_vPrintf(TRACE_BUTTON, "BUTTON: Short press of the side button, sending the manual report event\n");
+                APP_vSendManualReportEvent();
+            }
             sResetButtonState.bPressed = FALSE;
             sResetButtonState.u16Cycles = 0;
         }

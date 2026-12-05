@@ -9,13 +9,22 @@
 #include "device_config.h"
 #include "app_battery.h"
 
-PRIVATE void vMeasureBattery(void);
+PRIVATE void vStoreMeasuredBattery(tsZCL_ClusterInstance *psClusterInstance);
 PRIVATE teZCL_Status eReportBattery(void);
+PRIVATE bool_t bPublishBattery(void);
+
+// The last measured battery voltage (mV) and the percentage that goes with
+// it. They are measured in the quiet window of a wake-up - see
+// APP_vCaptureBattery() - and published later, so the value that goes on the
+// air is the one that was measured while the radio was quiet.
+PRIVATE uint16 u16BattLevelmV = 0;
+PRIVATE uint8 u8BatteryPercentage = 0;
+PRIVATE bool_t bBatteryCaptured = FALSE;
 
 // Number of timer wake-ups since the last PUBLISHED battery value.
 //
-// The report is due when this reaches BATTERY_REPORT_CYCLE_WAKES (4 wake-ups
-// = 4 hours with the 1 hour wake-up interval). The counter is reset by every
+// The report is due when this reaches BATTERY_REPORT_CYCLE_WAKES (1 wake-up
+// = 4 hours with the 4 hour wake-up interval). The counter is reset by every
 // successful report, so a button press - which publishes the battery as well
 // - restarts the 4 hour cycle.
 //
@@ -30,31 +39,128 @@ PRIVATE uint32 u32WakesSinceReport = 0;
 PRIVATE bool_t bReportPending = FALSE;
 
 /**
- * Measures the battery and publishes it to the coordinator.
+ * Measures the battery and keeps the result. Nothing is transmitted.
  *
- * The measurement is taken HERE, not by the caller, and the fresh value is
- * written into the shared cluster structure before the PDU is built. That
- * ordering is what makes "measure before transmit" true: the value that goes
- * on the air is the value in the structure, and the structure was written by
- * the measurement that has just run.
+ * The measurement is taken while the radio is quiet, i.e. in the wake-up
+ * callback before the first transmission of the wake-up, because the radio
+ * draws its current from the same supply that the ADC measures (VDD1): a
+ * measurement taken while the radio transmits reads too low.
  *
- * There is deliberately no "measure only" entry point: a measurement whose
- * result is never transmitted is wasted work, and in the reference firmware
- * it was exactly that - the ADC was sampled on every wake-up but the value
- * only reached Zigbee2MQTT ~51 hours later, when the ZCL report scheduler
- * happened to notice that the attribute had changed.
+ * The value is kept until it is published by APP_vReportRemainingBattery().
+ * That is what makes the separation worthwhile: the measurement is taken
+ * once, in the quiet window, and it is published whenever a report is due -
+ * without a second ADC run, and without the radio being active at the
+ * moment of the measurement.
+ */
+PUBLIC void APP_vCaptureBattery(void)
+{
+    vAHI_AdcEnable(E_AHI_ADC_SINGLE_SHOT, E_AHI_AP_INPUT_RANGE_2, E_AHI_ADC_SRC_VOLT);
+    DBG_vPrintf(TRACE_BATTERY, "BATTERY: Getting VDD voltage\n");
+
+    // Three conversions, and the median of them is the published value.
+    //
+    // The supply monitor is fed through a resistor chain that is only
+    // connected while the measurement is made (JN516x datasheet 17.1.2), and
+    // the ADC reference is the internal bandgap, which is powered with the
+    // analogue domain. Both are switched on by the call above, so the first
+    // conversion can be taken before they have settled: it is thrown away.
+    //
+    // The median of the remaining two is then taken. A single reading can be
+    // disturbed by a transient on the supply - the radio domain shares VDD1
+    // with the ADC - and a median of three is immune to one outlier, while
+    // "throw the first away, keep the second" is not: an outlier in the
+    // second reading goes on the air unchanged.
+    //
+    // The cost is two extra conversions (38 us each at 500 kHz) in a window
+    // where the radio is off anyway.
+    uint16 u16Adc[3];
+
+    vAHI_AdcStartSample();
+    while (bAHI_AdcPoll())
+        ;
+    (void)u16AHI_AdcRead();          /* the unsettled one */
+
+    vAHI_AdcStartSample();
+    while (bAHI_AdcPoll())
+        ;
+    u16Adc[0] = u16AHI_AdcRead();
+
+    vAHI_AdcStartSample();
+    while (bAHI_AdcPoll())
+        ;
+    u16Adc[1] = u16AHI_AdcRead();
+
+    vAHI_AdcStartSample();
+    while (bAHI_AdcPoll())
+        ;
+    vAHI_AdcDisable();
+    u16Adc[2] = u16AHI_AdcRead();
+
+    // The median of three values: the largest of the two smallest ones.
+    uint16 u16AdcValue;
+    if (((u16Adc[0] <= u16Adc[1]) && (u16Adc[0] >= u16Adc[2])) ||
+        ((u16Adc[0] >= u16Adc[1]) && (u16Adc[0] <= u16Adc[2])))
+    {
+        u16AdcValue = u16Adc[0];
+    }
+    else if (((u16Adc[1] <= u16Adc[0]) && (u16Adc[1] >= u16Adc[2])) ||
+             ((u16Adc[1] >= u16Adc[0]) && (u16Adc[1] <= u16Adc[2])))
+    {
+        u16AdcValue = u16Adc[1];
+    }
+    else
+    {
+        u16AdcValue = u16Adc[2];
+    }
+    uint32 u32Temp = ((uint32)u16AdcValue * 7410);
+    u16BattLevelmV = (u32Temp >> 11);
+    if (u16BattLevelmV < BATTERY_MIN_MV)
+    {
+        u8BatteryPercentage = 0;
+        u16BattLevelmV = 0;
+    }
+    else
+    {
+        u8BatteryPercentage = (uint8)((u16BattLevelmV - BATTERY_MIN_MV) * 100 / BATTERY_DELTA_MV);
+        if (u8BatteryPercentage > 100)
+        {
+            u8BatteryPercentage = 100;
+        }
+    }
+    bBatteryCaptured = TRUE;
+    DBG_vPrintf(TRACE_BATTERY, "BATTERY: Voltage: %d mV. MIN: %d, DELTA: %d. Percantage remaining: %d\n",
+                u16BattLevelmV, BATTERY_MIN_MV, BATTERY_DELTA_MV, u8BatteryPercentage);
+}
+
+/**
+ * Writes the measured battery into the shared cluster structure.
  *
- * Both attributes go out in ONE frame (voltage 0x0020 followed by percentage
- * 0x0021), because eZCL_ReportAttribute() sends one attribute per frame and
- * refuses 0x0020 anyway (its static flags carry E_ZCL_AF_RD only).
+ * The report frame is built from that structure, so the value that goes on
+ * the air is the value in the structure - the one that was measured in the
+ * quiet window.
+ */
+PRIVATE void vStoreMeasuredBattery(tsZCL_ClusterInstance *psClusterInstance)
+{
+    ((tsCLD_PowerConfiguration *)psClusterInstance->pvEndPointSharedStructPtr)->u8BatteryVoltage = (uint8)(u16BattLevelmV / 100);
+    ((tsCLD_PowerConfiguration *)psClusterInstance->pvEndPointSharedStructPtr)->u8BatteryPercentageRemaining = u8BatteryPercentage * 2;
+}
+
+/**
+ * Publishes the battery to the coordinator as a standard genPowerCfg report
+ * (voltage 0x0020 + percentage 0x0021 in one frame).
  *
- * Destination is the coordinator (0x0000) with E_ZCL_AM_SHORT_NO_ACK, the
- * established pattern of this mesh: the coordinator is the only device that
- * turns a ZCL frame into a Zigbee2MQTT 'last_seen' update.
+ * This is the plain publication: it does NOT touch the 4 hour cycle, so it
+ * can be used for the manual report as well. The callers that belong to the
+ * periodic cycle use APP_vReportRemainingBattery() below.
+ *
+ * The value published is the one measured in the quiet window by
+ * APP_vCaptureBattery(). Only when nothing was measured yet - e.g. the
+ * report that follows a join, where there is no quiet window - the battery
+ * is measured here, with the radio active.
  *
  * Returns TRUE when the frame was accepted by the stack.
  */
-PUBLIC bool_t APP_vReportRemainingBattery(void)
+PRIVATE bool_t bPublishBattery(void)
 {
     tsZCL_ClusterInstance *psClusterInstance;
     teZCL_Status eStatus = eZCL_SearchForClusterEntry(sDeviceConfig.u8BasicEndpoint,
@@ -68,39 +174,70 @@ PUBLIC bool_t APP_vReportRemainingBattery(void)
         return FALSE;
     }
 
-    // Fresh sample first, into the shared structure.
-    vMeasureBattery();
+    if (!bBatteryCaptured)
+    {
+        // No quiet measurement yet (the report follows a join, or the wake
+        // up callback did not run): measure now, with the radio active.
+        APP_vCaptureBattery();
+    }
+
+    // The measured value goes into the shared structure, and the frame is
+    // built from the structure, so the value on the air is the measured one.
+    vStoreMeasuredBattery(psClusterInstance);
 
     eStatus = eReportBattery();
     DBG_vPrintf(TRACE_BATTERY, "BATTERY: Report status: %d\n", eStatus);
-    if (eStatus == E_ZCL_SUCCESS)
-    {
-        // The 4 hour cycle is measured from the last published value, so
-        // every successful report restarts it.
-        u32WakesSinceReport = 0;
-        bReportPending = FALSE;
-        return TRUE;
-    }
-    return FALSE;
+    return (eStatus == E_ZCL_SUCCESS);
 }
 
 /**
- * Called on every TIMER wake-up (the 1 hour periodic wake-up).
+ * Publishes the battery as part of the 4 hour cycle.
  *
- * Publishes the battery when the 4 hour cycle is due, and retries a report
- * that was not accepted by the stack earlier.
+ * Both attributes go out in ONE frame (voltage 0x0020 followed by percentage
+ * 0x0021), because eZCL_ReportAttribute() sends one attribute per frame and
+ * refuses 0x0020 anyway (its static flags carry E_ZCL_AF_RD only).
+ *
+ * Destination is the coordinator (0x0000) with E_ZCL_AM_SHORT_NO_ACK, the
+ * established pattern of this mesh: the coordinator is the only device that
+ * turns a ZCL frame into a Zigbee2MQTT 'last_seen' update.
+ *
+ * A successful report restarts the 4 hour cycle: the cycle is measured from
+ * the last published value.
+ *
+ * Returns TRUE when the frame was accepted by the stack.
+ */
+PUBLIC bool_t APP_vReportRemainingBattery(void)
+{
+    if (!bPublishBattery())
+    {
+        return FALSE;
+    }
+
+    // The 4 hour cycle is measured from the last published value, so
+    // every successful report restarts it.
+    u32WakesSinceReport = 0;
+    bReportPending = FALSE;
+    return TRUE;
+}
+
+/**
+ * Called on every TIMER wake-up (the 4 hour periodic wake-up).
+ *
+ * Publishes the battery, and retries a report that was not accepted by the
+ * stack earlier.
  */
 PUBLIC void APP_vOnTimerWakeUp(void)
 {
     u32WakesSinceReport++;
-    DBG_vPrintf(TRACE_BATTERY, "BATTERY: Timer wake-up %d, wakes since last report: %d\n",
-                u32WakesSinceReport, u32WakesSinceReport);
+    DBG_vPrintf(TRACE_BATTERY, "BATTERY: Timer wake-up, wakes since last report: %d\n",
+                u32WakesSinceReport);
 
     if ((u32WakesSinceReport >= BATTERY_REPORT_CYCLE_WAKES) || bReportPending)
     {
         if (!APP_vReportRemainingBattery())
         {
-            // Keep the report owed: it is retried on the next wake-up.
+            // Keep the report owed: it is retried on the next wake-up, i.e.
+            // 4 hours later.
             bReportPending = TRUE;
         }
     }
@@ -110,7 +247,7 @@ PUBLIC void APP_vOnTimerWakeUp(void)
  * Called when the user pressed a button.
  *
  * Publishes the battery and restarts the 4 hour cycle, so the next periodic
- * report is due 4 wake-ups after this press.
+ * report is due 4 hours after this press.
  */
 PUBLIC void APP_vOnButtonPress(void)
 {
@@ -120,6 +257,33 @@ PUBLIC void APP_vOnButtonPress(void)
     // report succeeds (see APP_vReportRemainingBattery). A report that
     // does not make it out stays owed and is retried on the next wake-up.
     if (!APP_vReportRemainingBattery())
+    {
+        bReportPending = TRUE;
+    }
+}
+
+/**
+ * Called when the user gave a short press of the side button.
+ *
+ * This is the manual report: it publishes the battery to the coordinator,
+ * which is the only thing that turns into a Zigbee2MQTT 'last_seen' update.
+ * The network is not touched - the short press does not reset anything.
+ *
+ * The 4 hour cycle is NOT restarted: this is a visibility report, not the
+ * periodic battery report.
+ */
+PUBLIC void APP_vOnManualReport(void)
+{
+    DBG_vPrintf(TRACE_BATTERY, "BATTERY: Manual report, publishing battery\n");
+
+    if (bPublishBattery())
+    {
+        // The value is on the air, but the 4 hour cycle is NOT restarted:
+        // this is a visibility report, not the periodic battery report.
+        // The periodic report stays due on its own schedule.
+        bReportPending = FALSE;
+    }
+    else
     {
         bReportPending = TRUE;
     }
@@ -252,40 +416,4 @@ PRIVATE teZCL_Status eReportBattery(void)
         PDUM_eAPduFreeAPduInstance(hAPdu);
     }
     return eStatus;
-}
-
-PRIVATE void vMeasureBattery(void) {
-    uint8 u8BatteryPercentageRemaining;
-
-    vAHI_AdcEnable(E_AHI_ADC_SINGLE_SHOT, E_AHI_AP_INPUT_RANGE_2, E_AHI_ADC_SRC_VOLT);
-    DBG_vPrintf(TRACE_BATTERY, "BATTERY: Getting VDD voltage\n");
-    vAHI_AdcStartSample();
-    while (bAHI_AdcPoll())
-        ;
-    vAHI_AdcDisable();
-    uint16 u16AdcValue = u16AHI_AdcRead();
-    uint32 u32Temp = ((uint32)u16AdcValue * 7410);
-    uint16 u16BattLevelmV = (u32Temp >> 11);
-    if (u16BattLevelmV < BATTERY_MIN_MV)
-    {
-        u8BatteryPercentageRemaining = 0;
-        u16BattLevelmV = 0;
-    }
-    else
-    {
-        u8BatteryPercentageRemaining = (uint8)((u16BattLevelmV - BATTERY_MIN_MV) * 100 / BATTERY_DELTA_MV);
-        if (u8BatteryPercentageRemaining > 100)
-        {
-            u8BatteryPercentageRemaining = 100;
-        }
-    }
-    DBG_vPrintf(TRACE_BATTERY, "BATTERY: Voltage: %d mV. MIN: %d, DELTA: %d. Percantage remaining: %d\n",
-                u16BattLevelmV, BATTERY_MIN_MV, BATTERY_DELTA_MV, u8BatteryPercentageRemaining);
-
-    tsZCL_ClusterInstance *psZCL_ClusterInstance;
-    teZCL_Status eStatus = eZCL_SearchForClusterEntry(sDeviceConfig.u8BasicEndpoint, GENERAL_CLUSTER_ID_POWER_CONFIGURATION, TRUE, &psZCL_ClusterInstance);
-    DBG_vPrintf(TRACE_BATTERY, "BATTERY: Search for cluster entry %d in endpoint %d status: %d\n", GENERAL_CLUSTER_ID_POWER_CONFIGURATION, sDeviceConfig.u8BasicEndpoint, eStatus);
-
-    ((tsCLD_PowerConfiguration *)psZCL_ClusterInstance->pvEndPointSharedStructPtr)->u8BatteryVoltage = (uint8)(u16BattLevelmV / 100);
-    ((tsCLD_PowerConfiguration *)psZCL_ClusterInstance->pvEndPointSharedStructPtr)->u8BatteryPercentageRemaining = u8BatteryPercentageRemaining * 2;
 }

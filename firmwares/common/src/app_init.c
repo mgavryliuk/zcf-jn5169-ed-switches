@@ -56,6 +56,20 @@ PRIVATE void vCheckPdmFormat(void)
 PUBLIC void APP_vInitialise(tpfExtendedStatusCallBack pfExtendedStatusCallBack)
 {
     DBG_vPrintf(TRACE_INIT, "APP INIT: APP_vInitialise called\n");
+
+    // The battery is measured here, before anything else.
+    //
+    // This is the quiet window of the cold start: the analogue domain is on
+    // (vAPConfigure() has already run in vAppMain()), but the stack has not
+    // been initialised yet and the radio has not been touched, so nothing
+    // draws current from VDD1 while the ADC reads it.
+    //
+    // The value is kept, and it is published when the device reports that it
+    // is on the network (APP_vOnNetworkUp()), which only happens when the
+    // device really is registered in the network. A device that does not
+    // join publishes nothing and wastes nothing.
+    APP_vCaptureBattery();
+
     PDM_eInitialise(0);
     vCheckPdmFormat();
     DBG_vPrintf(TRACE_INIT, "APP INIT: Set PWRM_vInit(E_AHI_SLEEP_OSCON_RAMON)\n");

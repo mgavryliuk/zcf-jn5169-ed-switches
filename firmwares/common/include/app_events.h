@@ -17,6 +17,9 @@ typedef enum
     APP_RESET_DEVICE_EVENT,
     APP_BUTTON_EVENT,
     APP_JOIN_EVENT,
+    // A short press of the side button: the device publishes its battery
+    // without touching the network.
+    APP_MANUAL_REPORT_EVENT,
 } APP_teEventType;
 
 typedef struct
@@ -40,6 +43,9 @@ PUBLIC void APP_vSendResetDeviceEvent(void);
 // event queue, i.e. outside the BDB callback that asked for it.
 PUBLIC void APP_vSendJoinEvent(void);
 PUBLIC void APP_vSendButtonEvent(uint8 u8Endpoint, teButtonAction eButtonAction);
+// Requests the manual report: the battery is published to the coordinator,
+// the network is not touched. Sent on a short press of the side button.
+PUBLIC void APP_vSendManualReportEvent(void);
 PUBLIC void APP_vProcessEvents(void);
 
 #endif /*APP_GENERIC_EVENTS_H_*/

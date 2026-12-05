@@ -1,0 +1,3 @@
+#ifndef ZCL_CUSTOMCOMMAND_STUB_H
+#define ZCL_CUSTOMCOMMAND_STUB_H
+#endif

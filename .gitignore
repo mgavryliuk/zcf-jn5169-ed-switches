@@ -7,3 +7,13 @@ toolchain/**
 .vscode
 
 .devcontainer/devcontainer-lock.json
+
+# Host test harness: build artefacts
+test/flow/obj/
+test/flow/*.o
+test/flow/flow_run
+test/test_buttons
+test/flow/unresolved.json
+
+# Python environment for the ZPS/PDUM generators
+.venv
