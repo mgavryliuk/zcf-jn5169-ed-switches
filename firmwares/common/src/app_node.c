@@ -30,6 +30,14 @@ PRIVATE teNodeState eNodeState;
 // that the leave was the user's wish and not a removal by the coordinator.
 PRIVATE bool_t bLeaveRequestedByUser = FALSE;
 
+// The rejoin after a run of unacknowledged reports. The first attempts are
+// automatic; when they fail too, the next one waits for the user to press the
+// main button: the coordinator may simply be gone and a rejoin scans the
+// channels, which costs the battery.
+#define APP_MAX_AUTOMATIC_REJOINS 2
+PRIVATE uint8 u8RejoinAttempts = 0;
+PRIVATE bool_t bRejoinWaitsForPress = FALSE;
+
 // Set while a leave request is on its way to the coordinator and no
 // confirmation has arrived yet.
 PRIVATE bool_t bLeaveOutstanding = FALSE;
@@ -125,6 +133,13 @@ PUBLIC void APP_vBdbCallback(BDB_tsBdbEvent *psBdbEvent)
 
     case BDB_EVENT_REJOIN_FAILURE:
         DBG_vPrintf(TRACE_NODE, "BDB CALLBACK: BDB_EVENT_REJOIN_FAILURE\n");
+        if (u8RejoinAttempts >= APP_MAX_AUTOMATIC_REJOINS)
+        {
+            // The automatic attempts are used up: the next rejoin waits for
+            // the user, so that a missing coordinator does not cost the
+            // battery on every cycle.
+            bRejoinWaitsForPress = TRUE;
+        }
         vHandleNeworkJoinFailed();
         break;
 
@@ -138,6 +153,8 @@ PUBLIC void APP_vBdbCallback(BDB_tsBdbEvent *psBdbEvent)
 
     case BDB_EVENT_REJOIN_SUCCESS:
         DBG_vPrintf(TRACE_NODE, "BDB CALLBACK: BDB_EVENT_REJOIN_SUCCESS\n");
+        u8RejoinAttempts = 0;
+        bRejoinWaitsForPress = FALSE;
         vHandleNetworkJoinAndRejoin();
         APP_vStartPolling(POLL_FAST);
         break;
@@ -239,6 +256,31 @@ PUBLIC bool_t APP_bLeaveRequestAllowed(void)
 PUBLIC bool_t APP_bLeaveOutstanding(void)
 {
     return bLeaveOutstanding;
+}
+
+// The rejoin after a run of unacknowledged reports.
+PUBLIC void APP_vRequestRejoinAfterReportFailures(void)
+{
+    if (bRejoinWaitsForPress)
+    {
+        DBG_vPrintf(TRACE_NODE, "NODE: Rejoin waits for the main button\n");
+        return;
+    }
+    u8RejoinAttempts++;
+    DBG_vPrintf(TRACE_NODE, "NODE: Rejoin attempt %d\n", u8RejoinAttempts);
+    (void)ZPS_eAplZdoRejoinNetwork(TRUE);
+}
+
+PUBLIC void APP_vRejoinOnButtonPress(void)
+{
+    if (!bRejoinWaitsForPress)
+    {
+        return;
+    }
+    DBG_vPrintf(TRACE_NODE, "NODE: Main button pressed, rejoining again\n");
+    bRejoinWaitsForPress = FALSE;
+    u8RejoinAttempts = 0;
+    (void)ZPS_eAplZdoRejoinNetwork(TRUE);
 }
 
 PUBLIC void APP_vFactoryResetRecords(void)

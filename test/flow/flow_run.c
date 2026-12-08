@@ -483,9 +483,16 @@ int main(int argc, char **argv)
              * step that decides whether the steering ends with a success or
              * with a leave and a join failure. */
             ZPS_tsAfEvent sStackEvent;
+            /* The key descriptor the stack hands over with a successful
+             * exchange. The BDB prints the link key from it, so it has to be
+             * a real descriptor and not NULL. */
+            static ZPS_tsAplApsKeyDescriptorEntry sKeyDesc;
+            uint8 au8Key[16] = {0x5a};
             memset(&sStackEvent, 0, sizeof(sStackEvent));
             sStackEvent.eType = ZPS_EVENT_TC_STATUS;
             sStackEvent.uEvent.sApsTcEvent.u8Status = (strcmp(argv[i + 1], "fail") == 0) ? 1 : 0;
+            memcpy(sKeyDesc.au8LinkKey, au8Key, sizeof(au8Key));
+            sStackEvent.uEvent.sApsTcEvent.uTcData.pKeyDesc = &sKeyDesc;
             APP_vGenCallback(sDeviceConfig.u8ZdoEndpoint, &sStackEvent);
             bdb_taskBDB();
             i++;

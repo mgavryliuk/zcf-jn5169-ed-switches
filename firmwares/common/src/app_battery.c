@@ -9,6 +9,7 @@
 
 #include "device_config.h"
 #include "app_battery.h"
+#include "app_node.h"
 
 PRIVATE void vStoreMeasuredBattery(tsZCL_ClusterInstance *psClusterInstance);
 PRIVATE teZCL_Status eReportBattery(void);
@@ -267,12 +268,15 @@ PUBLIC void APP_vOnButtonPress(void)
     DBG_vPrintf(TRACE_BATTERY, "BATTERY: Button press, publishing battery and restarting the cycle\n");
 
     // The cycle restarts from the press: the counter is reset when the
-    // report succeeds (see APP_vReportRemainingBattery). A report that
-    // does not make it out stays owed and is retried on the next wake-up.
+    // report succeeds (see APP_vReportRemainingBattery). A report that does
+    // not make it out stays owed and is retried on the next wake-up.
     if (!APP_vReportRemainingBattery())
     {
         bReportPending = TRUE;
     }
+
+    // If the automatic rejoins failed, the press is the moment to try again.
+    APP_vRejoinOnButtonPress();
 }
 
 /**
@@ -470,6 +474,8 @@ PUBLIC void APP_vBatteryReportConfirmed(uint8 u8Status, uint16 u16DstAddr, uint8
     {
         u8ReportFailures = 0;
         DBG_vPrintf(TRACE_BATTERY, "BATTERY: Rejoining the network\n");
-        (void)ZPS_eAplZdoRejoinNetwork(TRUE);
+        // The first attempts are automatic, the next one waits for the main
+        // button (see APP_vRequestRejoinAfterReportFailures).
+        APP_vRequestRejoinAfterReportFailures();
     }
 }

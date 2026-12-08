@@ -814,9 +814,28 @@ SCENARIOS = [
         ],
         [
             # Two failures, one success (which clears them), two failures
-            # again: the run never reaches three. Only the rejoin of the boot
+            # again: the run never reaches three. The rejoin of the boot
             # itself is counted.
             ("life1", "rejoin", 1),
+        ],
+    ),
+    Scenario(
+        "S50",
+        "two automatic rejoins, then the main button starts the next one",
+        [
+            [seed(N_JOINED), "boot", "rejoin-success", "aps-confirm-ok"]
+            + 3 * ["tick", "5000", "main-loop", "timer-expired", "events", "aps-confirm-fail"]
+            + ["rejoin-failure"]
+            + 3 * ["tick", "5000", "main-loop", "timer-expired", "events", "aps-confirm-fail"]
+            + ["rejoin-failure"]
+            + 3 * ["tick", "5000", "main-loop", "timer-expired", "events", "aps-confirm-fail"]
+            + ["hold-main", "100"],
+        ],
+        [
+            # One rejoin from the boot, two automatic ones, and one from the
+            # button press: the third run of failures does not rejoin by itself
+            # because the two automatic attempts are used up.
+            ("life1", "rejoin", 4),
         ],
     ),
 ]

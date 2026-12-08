@@ -10,6 +10,7 @@
 #define PDM_ID_APP_END_DEVICE 0x8
 
 #include <jendefs.h>
+#include "bdb_api.h"
 
 typedef enum
 {
@@ -51,5 +52,12 @@ PUBLIC bool_t APP_bLeaveRequestAllowed(void);
 // TRUE while a leave of the application is still on its way and not
 // confirmed.
 PUBLIC bool_t APP_bLeaveOutstanding(void);
+// The coordinator stopped acknowledging the battery reports: try to rejoin.
+// Two attempts are made automatically; after that the rejoin waits for the
+// user to press the main button.
+PUBLIC void APP_vRequestRejoinAfterReportFailures(void);
+// The main button was pressed: if the automatic rejoins failed, try again
+// now, while the user is there.
+PUBLIC void APP_vRejoinOnButtonPress(void);
 
 #endif /* APP_NODE_H */
