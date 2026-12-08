@@ -83,11 +83,16 @@
 #define CLD_BAS_HARDWARE_VERSION (1)
 #define CLD_BAS_MANUF_NAME_SIZE (3)
 #define CLD_BAS_MANUF_NAME_STR "DIY"
-#define CLD_BAS_DATE_SIZE (8)
-#define CLD_BAS_SW_BUILD_SIZE (6)
+#define CLD_BAS_DATE_SIZE (13)
+#define CLD_BAS_SW_BUILD_SIZE (16)
 #define CLD_BAS_POWER_SOURCE E_CLD_BAS_PS_BATTERY
 
 #define CLD_BAS_DATE_STR BUILD_DATE
-#define CLD_BAS_SW_BUILD_STR BUILD_NUMBER
+// The commit of the firmware, so that what is flashed can be told apart from
+// Zigbee2MQTT. The build passes it from git; a tree without git says local.
+#ifndef FIRMWARE_COMMIT
+#define FIRMWARE_COMMIT "local"
+#endif
+#define CLD_BAS_SW_BUILD_STR FIRMWARE_COMMIT
 
 #endif /* ZCL_OPTIONS_H */

@@ -2,7 +2,27 @@ set(APP_TARGET ${TARGET})
 set(SDK_TARGET SDK)
 set(VENV_DIR $ENV{VENV_DIR})
 set(BUILD_NUMBER "000001")
-string(TIMESTAMP BUILD_DATE "%Y%m%d" UTC)
+string(TIMESTAMP BUILD_DATE "%Y%m%d-%H%M" UTC)
+# The commit of the firmware. It is published in the Basic cluster (SW build
+# id), so what is flashed can be identified from Zigbee2MQTT. A tree without
+# git (a plain copy) says so instead of lying.
+execute_process(
+    COMMAND git rev-parse --show-toplevel
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE GIT_TOPLEVEL
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+execute_process(
+    COMMAND git rev-parse --short=7 HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE FIRMWARE_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+if(NOT FIRMWARE_COMMIT OR NOT GIT_TOPLEVEL STREQUAL CMAKE_SOURCE_DIR)
+    # No git at all, or a git that belongs to a parent directory (the home
+    # directory is a repository): the commit would not describe this tree.
+    set(FIRMWARE_COMMIT "local")
+endif()
 
 set(JENNIC_CHIP JN5169)
 set(JENNIC_CHIP_FAMILY JN516x)
@@ -29,6 +49,7 @@ add_compile_definitions(
     # DEBUG_BDB
     BUILD_DATE="${BUILD_DATE}"
     BUILD_NUMBER="${BUILD_NUMBER}"
+    FIRMWARE_COMMIT="${FIRMWARE_COMMIT}"
 )
 
 option(ENABLE_DEBUG "Enable UART debug output" OFF)

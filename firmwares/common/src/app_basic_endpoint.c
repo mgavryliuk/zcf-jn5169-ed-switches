@@ -78,8 +78,17 @@ PUBLIC void APP_vRegisterBasicEndPoint(void)
 
     memcpy(sBasicEndpoint.sBasicServerCluster.au8ManufacturerName, CLD_BAS_MANUF_NAME_STR, CLD_BAS_MANUF_NAME_SIZE);
     memcpy(sBasicEndpoint.sBasicServerCluster.au8ModelIdentifier, CLD_BAS_MODEL_STR, CLD_BAS_MODEL_ID_SIZE);
-    memcpy(sBasicEndpoint.sBasicServerCluster.au8DateCode, CLD_BAS_DATE_STR, CLD_BAS_DATE_SIZE);
-    memcpy(sBasicEndpoint.sBasicServerCluster.au8SWBuildID, CLD_BAS_SW_BUILD_STR, CLD_BAS_SW_BUILD_SIZE);
+    // The date code is the date and time of the build: five builds of one day
+    // are told apart. The length follows the string, as for the SW build id.
+    memset(sBasicEndpoint.sBasicServerCluster.au8DateCode, 0, sizeof(sBasicEndpoint.sBasicServerCluster.au8DateCode));
+    memcpy(sBasicEndpoint.sBasicServerCluster.au8DateCode, CLD_BAS_DATE_STR, strlen(CLD_BAS_DATE_STR));
+    sBasicEndpoint.sBasicServerCluster.sDateCode.u8Length = strlen(CLD_BAS_DATE_STR);
+    // The SW build id is the commit of the firmware: its length depends on the
+    // tree, so it is copied by its own length and the attribute length is set
+    // to match (the SDK set it to the maximum at the cluster creation).
+    memset(sBasicEndpoint.sBasicServerCluster.au8SWBuildID, 0, sizeof(sBasicEndpoint.sBasicServerCluster.au8SWBuildID));
+    memcpy(sBasicEndpoint.sBasicServerCluster.au8SWBuildID, CLD_BAS_SW_BUILD_STR, strlen(CLD_BAS_SW_BUILD_STR));
+    sBasicEndpoint.sBasicServerCluster.sSWBuildID.u8Length = strlen(CLD_BAS_SW_BUILD_STR);
 
     DBG_vPrintf(TRACE_BASIC_EP, "BASIC EP: Configuring voltage attribute to be reportable\n");
     eZCL_Status = eZCL_SetReportableFlag(sDeviceConfig.u8BasicEndpoint, GENERAL_CLUSTER_ID_POWER_CONFIGURATION, TRUE, FALSE, E_CLD_PWRCFG_ATTR_ID_BATTERY_VOLTAGE);
