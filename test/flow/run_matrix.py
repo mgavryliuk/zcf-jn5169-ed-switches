@@ -97,13 +97,16 @@ SCENARIOS = [
     ),
     Scenario(
         "S3",
-        "the coordinator removes the device: records reset, no search",
+        "the coordinator removes the device: records kept, the device rejoins",
         [
             [seed(N_JOINED)] + joined_boot() + ["leave-indication"],
-            ["boot"],
+            ["boot", "rejoin-success"],
         ],
         [
-            ("life2", "pdm_state", E_NO_NETWORK),
+            # The user did not ask for the removal: only a long press of the
+            # side button erases the network, so the records are kept and the
+            # device rejoins the network it knows.
+            ("life2", "pdm_state", E_JOINED),
         ],
     ),
     Scenario(
@@ -788,6 +791,34 @@ SCENARIOS = [
             ("life3@rejoin-success", "frames.0.payload", "18000a2000204821002016"),
         ],
     ),
+    Scenario(
+        "S48",
+        "three unacknowledged battery reports in a row: the device rejoins",
+        [
+            [seed(N_JOINED)] + joined_boot() + ["aps-confirm-ok"] + 3 * ["tick", "5000", "main-loop", "timer-expired", "events", "aps-confirm-fail"],
+        ],
+        [
+            # The coordinator acknowledges at the MAC level but no longer
+            # takes the frames: after three missing APS acknowledgements the
+            # device rejoins, as a power cycle would make it do.
+            # One rejoin comes from the boot itself (the BDB rejoin), one from
+            # the run of failures.
+            ("life1", "rejoin", 2),
+        ],
+    ),
+    Scenario(
+        "S49",
+        "an acknowledged report clears the run of failures: no rejoin",
+        [
+            [seed(N_JOINED)] + joined_boot() + ["aps-confirm-ok"] + 2 * ["tick", "5000", "main-loop", "timer-expired", "events", "aps-confirm-fail"] + ["tick", "5000", "main-loop", "timer-expired", "events", "aps-confirm-ok"] + 2 * ["tick", "5000", "main-loop", "timer-expired", "events", "aps-confirm-fail"],
+        ],
+        [
+            # Two failures, one success (which clears them), two failures
+            # again: the run never reaches three. Only the rejoin of the boot
+            # itself is counted.
+            ("life1", "rejoin", 1),
+        ],
+    ),
 ]
 
 
@@ -842,6 +873,8 @@ def parse_state(line):
             out["pdm_state"] = token.split("=", 1)[1]
         elif token.startswith("leave="):
             out["leave"] = int(token.split("=", 1)[1])
+        elif token.startswith("rejoin="):
+            out["rejoin"] = int(token.split("=", 1)[1])
         elif token.startswith("reset="):
             out["reset"] = int(token.split("=", 1)[1])
         elif token.startswith("cfgDel="):

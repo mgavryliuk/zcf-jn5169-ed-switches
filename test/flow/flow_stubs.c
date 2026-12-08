@@ -83,8 +83,6 @@ ZPS_teStatus zps_eAplAfUnicastIeeeDataReq(void *pvApl, PDUM_thAPduInstance hAPdu
 
 ZPS_teStatus zps_eAplAibSetApsChannelMask(void *pvApl, uint32 u32ChannelMask) { return 0; }
 
-ZPS_teStatus zps_eAplZdoRejoinNetwork(void *pvApl, bool_t bRejoinSameNwk, bool_t bRejoinWithScanning) { (void)pvApl; (void)bRejoinSameNwk; (void)bRejoinWithScanning; return ZPS_E_SUCCESS; }
-
 ZPS_teStatus zps_eAplZdoRemoveLinkKey(void *pvApl, uint64 u64KeyIndex) { (void)pvApl; (void)u64KeyIndex; return ZPS_E_SUCCESS; }
 
 ZPS_teStatus zps_eAplZdoRequestKeyReq(void *pvApl, uint8 u8KeyType, uint64 u64KeyIndex) { (void)pvApl; (void)u8KeyType; (void)u64KeyIndex; return ZPS_E_SUCCESS; }

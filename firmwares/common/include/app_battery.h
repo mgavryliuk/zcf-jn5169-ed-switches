@@ -68,4 +68,9 @@ PUBLIC void APP_vOnManualReport(void);
 // Publishes the battery, i.e. the startup report.
 PUBLIC void APP_vOnNetworkUp(void);
 
+// Called from the AF callback when the transmission of a battery report was
+// confirmed. The APDU is freed here and the network is rejoined after a run of
+// unacknowledged reports.
+PUBLIC void APP_vBatteryReportConfirmed(uint8 u8Status, uint16 u16DstAddr, uint8 u8DstEndpoint);
+
 #endif /* APP_BATTERY_H */

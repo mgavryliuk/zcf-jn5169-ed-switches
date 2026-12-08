@@ -413,6 +413,9 @@ PRIVATE void vHandleZDOEvents(BDB_tsZpsAfEvent *psZpsAfEvent)
         break;
 
     case ZPS_EVENT_APS_DATA_CONFIRM:
+        APP_vBatteryReportConfirmed(psAfEvent->uEvent.sApsDataConfirmEvent.u8Status,
+                                    psAfEvent->uEvent.sApsDataConfirmEvent.uDstAddr.u16Addr,
+                                    psAfEvent->uEvent.sApsDataConfirmEvent.u8DstEndpoint);
         break;
 
     case ZPS_EVENT_APS_DATA_ACK:
@@ -455,9 +458,11 @@ PRIVATE void vHandleZDOEvents(BDB_tsZpsAfEvent *psZpsAfEvent)
             }
             else
             {
-                // The coordinator removed the device: no automatic search for
-                // a new network.
-                APP_vResetNetworkRecords();
+                // The coordinator removed the device, but the user did not:
+                // the network records are kept. The network is erased only by
+                // a long press of the side button. After the reboot the device
+                // rejoins the network it knows.
+                DBG_vPrintf(TRACE_NODE, "APP-ZDO: Coordinator leave -> network records kept\n");
             }
             vAHI_SwReset();
         }

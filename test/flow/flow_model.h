@@ -107,6 +107,7 @@ typedef struct
 
     /* --- what the application asked the stack to do ----------------------- */
     uint32_t u32LeaveRequests;
+    uint32_t u32RejoinRequests;
     uint32_t u32SteerRequests;
     uint32_t u32SwResets;
     uint32_t u32KeepAlives;

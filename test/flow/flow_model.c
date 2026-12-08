@@ -656,6 +656,15 @@ PUBLIC ZPS_teStatus zps_eAplZdoLeaveNetwork(void *pvApl, uint64 u64Addr, bool bR
     return ZPS_E_SUCCESS;
 }
 
+/* The rejoin the application asks for when the coordinator stopped
+ * acknowledging its reports. The model counts the requests. */
+PUBLIC ZPS_teStatus zps_eAplZdoRejoinNetwork(void *pvApl, bool_t bRejoinSameNwk, bool_t bRejoinWithScanning)
+{
+    (void)pvApl; (void)bRejoinSameNwk; (void)bRejoinWithScanning;
+    g_Flow.u32RejoinRequests++;
+    return ZPS_E_SUCCESS;
+}
+
 /* ------------------------------------------------------------------ */
 /* The scan and the join, driven by the real BDB state machine          */
 /* ------------------------------------------------------------------ */

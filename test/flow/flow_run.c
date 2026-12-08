@@ -39,6 +39,11 @@
 #include "bdb_ns.h"
 #include "app_buttons.h"
 #include "zcl.h"
+#include "zps_gen.h"
+
+/* Implemented by the BDB state machine (bdb_state_machine.c), called here the
+ * way the stack calls it. */
+void APP_vGenCallback(uint8 u8Endpoint, ZPS_tsAfEvent *psStackEvent);
 #include "zps_apl_af.h"
 #include "zps_apl_zdo.h"
 #include "ZQueue.h"
@@ -111,6 +116,21 @@ static void vDeliverLeaveConfirm(uint64 u64ExtAddr, uint8 u8Status)
     APP_vBdbCallback(&sEvent);
 }
 
+/* The APS data confirmation of a battery report, as the stack delivers it.
+ * The status is 0 when the coordinator acknowledged the frame. */
+static void vDeliverApsConfirm(uint8 u8Status)
+{
+    BDB_tsBdbEvent sEvent;
+    memset(&sEvent, 0, sizeof(sEvent));
+    sEvent.eEventType = BDB_EVENT_ZPSAF;
+    sEvent.uEventData.sZpsAfEvent.u8EndPoint = sDeviceConfig.u8ZdoEndpoint;
+    sEvent.uEventData.sZpsAfEvent.sStackEvent.eType = ZPS_EVENT_APS_DATA_CONFIRM;
+    sEvent.uEventData.sZpsAfEvent.sStackEvent.uEvent.sApsDataConfirmEvent.u8Status = u8Status;
+    sEvent.uEventData.sZpsAfEvent.sStackEvent.uEvent.sApsDataConfirmEvent.uDstAddr.u16Addr = 0x0000;
+    sEvent.uEventData.sZpsAfEvent.sStackEvent.uEvent.sApsDataConfirmEvent.u8DstEndpoint = 1;
+    APP_vBdbCallback(&sEvent);
+}
+
 /* The discovery result, as the stack delivers it. This goes through the
  * real BDB state machine: the BDB decides whether it tries to join and how
  * many times it retries. */
@@ -174,7 +194,7 @@ static void vDeliverLeaveIndication(uint64 u64ExtAddr, uint8 u8Rejoin)
 
 static void vPrintState(const char *pcszStep)
 {
-    printf("  %-18s state=%-16s pdm=%-16s leave=%u reset=%u ka=%u poll=%u"
+    printf("  %-18s state=%-16s pdm=%-16s leave=%u rejoin=%u reset=%u ka=%u poll=%u"
            " cfg(mode=%u prevent=%u) cfgDel=%u saves=%u q=%u mismatch=%u fmt=%08x"
            " bdb(net=%u comm=%u cstat=%u) scan=%u join=%u jfail=%u ns=%u tc=%llx sched=%u chans=",
            /* The channels the radio was on for. This is the energy cost of
@@ -183,6 +203,7 @@ static void vPrintState(const char *pcszStep)
            pcszStateName(eGetNodeState()),
            pcszStateName(Flow_u8GetPdmNodeStateValue()),
            g_Flow.u32LeaveRequests,
+           g_Flow.u32RejoinRequests,
            g_Flow.u32SwResets,
            g_Flow.u32KeepAlives,
            g_Flow.u32Polls,
@@ -362,6 +383,16 @@ int main(int argc, char **argv)
         else if (strcmp(pcszStep, "leave-confirm") == 0)
         {
             vDeliverLeaveConfirm(0, 0);
+        }
+        else if (strcmp(pcszStep, "aps-confirm-ok") == 0)
+        {
+            /* The coordinator acknowledged the battery report. */
+            vDeliverApsConfirm(0);
+        }
+        else if (strcmp(pcszStep, "aps-confirm-fail") == 0)
+        {
+            /* The battery report was not acknowledged. */
+            vDeliverApsConfirm(0xE9);
         }
         else if (strcmp(pcszStep, "leave-confirm-fail") == 0)
         {

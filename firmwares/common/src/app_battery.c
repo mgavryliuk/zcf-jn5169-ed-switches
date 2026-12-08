@@ -5,6 +5,7 @@
 #include "zcl_customcommand.h"
 #include "AppHardwareApi.h"
 #include "PowerConfiguration.h"
+#include "zps_apl_zdo.h"
 
 #include "device_config.h"
 #include "app_battery.h"
@@ -37,6 +38,18 @@ PRIVATE uint32 u32WakesSinceReport = 0;
 // to the coordinator was not ready yet. The pending report is retried on the
 // next wake-up (and on the next button press).
 PRIVATE bool_t bReportPending = FALSE;
+
+// The APDU instance of the last report that was handed to the stack with an
+// acknowledgement requested. The stack owns it until the confirmation arrives,
+// so it is freed there, not at the transmit.
+PRIVATE PDUM_thAPduInstance hPendingBatteryApdu = PDUM_INVALID_HANDLE;
+
+// Consecutive reports that were not acknowledged. The MAC acknowledges every
+// frame, so a run of missing APS acknowledgements means that the coordinator
+// itself no longer takes the frames - the device then rejoins the network, as
+// a power cycle would make it do.
+#define BATTERY_MAX_REPORT_FAILURES 3
+PRIVATE uint8 u8ReportFailures = 0;
 
 /**
  * Measures the battery and keeps the result. Nothing is transmitted.
@@ -361,6 +374,16 @@ PRIVATE teZCL_Status eReportBattery(void)
         return E_ZCL_ERR_ZBUFFER_FAIL;
     }
 
+    // A previous report that was never confirmed: the stack gave up on it long
+    // ago (the confirmation of a transmitted frame always comes), so the APDU
+    // is freed here instead of being leaked. The confirmation of that frame,
+    // if it still arrives, finds no pending handle and does nothing.
+    if (hPendingBatteryApdu != PDUM_INVALID_HANDLE)
+    {
+        PDUM_eAPduFreeAPduInstance(hPendingBatteryApdu);
+        hPendingBatteryApdu = PDUM_INVALID_HANDLE;
+    }
+
     // Report Attributes is a global command, so the frame type is
     // "acts across entire profile" and the frame is not manufacturer specific.
     uint16 u16Offset = u16ZCL_WriteCommandHeader(hAPdu,
@@ -397,7 +420,10 @@ PRIVATE teZCL_Status eReportBattery(void)
 
     tsZCL_Address addr;
     addr.uAddress.u16DestinationAddress = 0x0000;
-    addr.eAddressMode = E_ZCL_AM_SHORT_NO_ACK;
+    // The report asks for an APS acknowledgement: it is the only sign the
+    // device gets that the coordinator took the frame. The result arrives in
+    // APP_vBatteryReportConfirmed() (ZPS_EVENT_APS_DATA_CONFIRM).
+    addr.eAddressMode = E_ZCL_AM_SHORT;
 
     eStatus = eZCL_TransmitDataRequest(hAPdu,
                                        u16Offset,
@@ -406,14 +432,44 @@ PRIVATE teZCL_Status eReportBattery(void)
                                        GENERAL_CLUSTER_ID_POWER_CONFIGURATION,
                                        &addr);
 
-    // The PDU is freed only when the frame was accepted by the stack.
-    // On a failure eZCL_TransmitDataRequest() releases the APDU instance
-    // itself (zcl_transmit.c frees it before returning
-    // E_ZCL_ERR_ZTRANSMIT_FAIL), so freeing it again here would be a double
-    // free.
+    // With an acknowledgement requested the PDU must live until the
+    // confirmation arrives: the stack may retransmit it. It is freed in
+    // APP_vBatteryReportConfirmed(). On a failure eZCL_TransmitDataRequest()
+    // releases the APDU instance itself (zcl_transmit.c frees it before
+    // returning E_ZCL_ERR_ZTRANSMIT_FAIL), so freeing it again here would be
+    // a double free.
     if (eStatus == E_ZCL_SUCCESS)
     {
-        PDUM_eAPduFreeAPduInstance(hAPdu);
+        hPendingBatteryApdu = hAPdu;
     }
     return eStatus;
+}
+
+// Called from the AF callback with the result of a transmitted battery report.
+// Frees the APDU that the stack owned until now and rejoins the network after
+// a run of unacknowledged reports.
+PUBLIC void APP_vBatteryReportConfirmed(uint8 u8Status, uint16 u16DstAddr, uint8 u8DstEndpoint)
+{
+    if ((hPendingBatteryApdu == PDUM_INVALID_HANDLE) || (u16DstAddr != 0x0000) || (u8DstEndpoint != 1))
+    {
+        return;
+    }
+    PDUM_eAPduFreeAPduInstance(hPendingBatteryApdu);
+    hPendingBatteryApdu = PDUM_INVALID_HANDLE;
+
+    if (u8Status == 0)
+    {
+        u8ReportFailures = 0;
+        return;
+    }
+
+    u8ReportFailures++;
+    DBG_vPrintf(TRACE_BATTERY, "BATTERY: Report not acknowledged (%d in a row), status %02x\n",
+                u8ReportFailures, u8Status);
+    if (u8ReportFailures >= BATTERY_MAX_REPORT_FAILURES)
+    {
+        u8ReportFailures = 0;
+        DBG_vPrintf(TRACE_BATTERY, "BATTERY: Rejoining the network\n");
+        (void)ZPS_eAplZdoRejoinNetwork(TRUE);
+    }
 }
