@@ -140,7 +140,7 @@ def main():
             print("  ", s.replace(TREE + "/", ""), e)
         return 1
 
-    r = subprocess.run(["cc"] + objs + ["-o", OUT + "/flow_run"], capture_output=True, text=True)
+    r = subprocess.run(["cc"] + objs + ["-fsanitize=address,undefined", "-o", OUT + "/flow_run"], capture_output=True, text=True)
     if r.returncode != 0:
         print("LINK FAILED:")
         print(r.stderr[:4000])

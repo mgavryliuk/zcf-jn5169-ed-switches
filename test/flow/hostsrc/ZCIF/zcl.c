@@ -727,7 +727,12 @@ PRIVATE  teZCL_Status eZCL_CheckClusterStructureIntegrity(tsZCL_EndPointDefiniti
             else
             {
                 u16Index++;
-                u16AttributeEnum = psEndPointDefinition->psClusterInstance[i].psClusterDefinition->psAttributeDefinition[u16Index].u16AttributeEnum;
+                // Host port: same off-by-one as below, bounded for the
+                // sanitizer.
+                if (u16Index < psEndPointDefinition->psClusterInstance[i].psClusterDefinition->u16NumberOfAttributes)
+                {
+                    u16AttributeEnum = psEndPointDefinition->psClusterInstance[i].psClusterDefinition->psAttributeDefinition[u16Index].u16AttributeEnum;
+                }
             }
         }
     }
@@ -776,7 +781,13 @@ PRIVATE  teZCL_Status eZCL_CheckAttributeStructureIntegrity(tsZCL_ClusterDefinit
         else
         {
             u16Index++;
-            u16AttributeID = psZCL_ClusterDefinition->psAttributeDefinition[u16Index].u16AttributeEnum;
+            // Host port: on the last entry the SDK reads one past the end of
+            // the attribute array (harmless on the target). Bounded here so
+            // the sanitizer can check the rest of the firmware.
+            if (u16Index < psZCL_ClusterDefinition->u16NumberOfAttributes)
+            {
+                u16AttributeID = psZCL_ClusterDefinition->psAttributeDefinition[u16Index].u16AttributeEnum;
+            }
         }
     }
     return(E_ZCL_SUCCESS);
