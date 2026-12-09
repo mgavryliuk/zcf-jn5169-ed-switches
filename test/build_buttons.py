@@ -88,7 +88,7 @@ def main():
         print(r.stderr[:4000])
         return 1
 
-    r = subprocess.run(["clang"] + objs + [os.path.join(tempfile.gettempdir(), "wxkg_tb_stubs.o"), "-o", OUT],
+    r = subprocess.run(["clang"] + objs + [os.path.join(tempfile.gettempdir(), "wxkg_tb_stubs.o"), "-fsanitize=address,undefined", "-o", OUT],
                        capture_output=True, text=True)
     if r.returncode != 0:
         print("LINK FAILED")
